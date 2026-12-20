@@ -1,0 +1,89 @@
+---
+import { getCollection } from 'astro:content';
+import { PROJECTS } from '../data/projects';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { estimateReadingTime, formatIsoDate } from '../utils/posts';
+
+const posts = (await getCollection('posts', ({ data }) => !data.draft)).sort(
+  (a, b) => b.data.date.valueOf() - a.data.date.valueOf()
+);
+---
+
+<BaseLayout
+  title="Haruno Haru"
+  description="Systems engineering notes by Haruno Haru on compilers, BEAM internals, GPU kernels, and low-level debugging."
+>
+  <div class="container">
+    <section class="hero">
+      <p class="hero-kicker">Systems / Compilers / BEAM</p>
+      <h1>Haruno Haru</h1>
+      <p class="hero-lead">
+        Just an apprentice mage studying light (<code>BEAM</code>), compilers, and GPU kernels.
+      </p>
+      <p class="hero-sub">光を学ぶ見習い魔術師です。</p>
+    </section>
+
+    <section class="section-block" aria-labelledby="writing-heading">
+      <div class="section-heading">
+        <h2 id="writing-heading">Writing</h2>
+      </div>
+
+      <ul class="post-list">
+        {
+          posts.map((post) => (
+            <li>
+              <a href={`/posts/${post.id}/`} class="post-card">
+                <div class="post-meta">
+                  <time datetime={formatIsoDate(post.data.date)}>
+                    {formatIsoDate(post.data.date)}
+                  </time>
+                  <span class="post-meta-sep" aria-hidden="true">/</span>
+                  <span>{estimateReadingTime(post.body)}</span>
+                </div>
+                <h3 class="post-title">{post.data.title}</h3>
+                <p class="post-summary">{post.data.description}</p>
+                {post.data.tags.length > 0 && (
+                  <div class="tag-row">
+                    {post.data.tags.map((tag) => (
+                      <span class="tag-pill">{tag}</span>
+                    ))}
+                  </div>
+                )}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="section-block" aria-labelledby="projects-heading">
+      <div class="section-heading">
+        <h2 id="projects-heading">Projects</h2>
+        <a href="/projects/" class="section-more">All projects -&gt;</a>
+      </div>
+
+      <div class="projects-grid">
+        {
+          PROJECTS.map((project) => (
+            <article class="project-card">
+              <div>
+                <div class="project-top">
+                  <h3 class="project-name">{project.shortName ?? project.name}</h3>
+                  <span class="project-lang">{project.shortLang ?? project.lang}</span>
+                </div>
+                <p class="project-desc">{project.cardDescription}</p>
+              </div>
+              <div class="project-links">
+                {project.links.map((link) => (
+                  <a href={link.href} target="_blank" rel="noopener noreferrer">
+                    {link.shortLabel ?? link.label}
+                  </a>
+                ))}
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+  </div>
+</BaseLayout>

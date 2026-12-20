@@ -1,0 +1,46 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="404 | Haruno Haru" description="Page not found.">
+  <div class="container">
+    <section class="not-found">
+      <p class="hero-kicker">404</p>
+      <h1>Page not found</h1>
+      <p class="hero-lead">
+        This path does not map to any page here.
+      </p>
+      <p class="not-found-link">
+        <a href="/">&lt;- Back to writing</a>
+      </p>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .not-found {
+    padding: 4.5rem 0 3rem;
+  }
+
+  .not-found h1 {
+    margin: 0 0 0.85rem;
+    font-size: clamp(1.75rem, 3.2vw, 2.25rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+
+  .not-found-link {
+    margin-top: 1.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.88rem;
+  }
+
+  .not-found-link a {
+    color: var(--accent);
+  }
+
+  .not-found-link a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>

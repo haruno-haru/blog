@@ -1,0 +1,102 @@
+---
+import { PROJECTS } from '../data/projects';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Projects | Haruno Haru"
+  description="Open-source systems projects by Haruno Haru: DarkFlameMaster and the Silico BEAM hardware discovery family."
+>
+  <div class="container">
+    <section class="hero">
+      <p class="hero-kicker">Open Source</p>
+      <h1>Projects</h1>
+      <p class="hero-lead">
+        Systems libraries, compilers, and runtime primitives I build for Elixir, Erlang, and Gleam.
+      </p>
+    </section>
+
+    <div class="proj-list">
+      {
+        PROJECTS.map((project) => (
+          <article class="proj-detail-card">
+            <div class="proj-detail-head">
+              <h2>{project.name}</h2>
+              <span class="project-lang">{project.lang}</span>
+            </div>
+            <p class="proj-detail-summary">{project.summary}</p>
+            <ul class="proj-highlights">
+              {project.highlights.map((item) => (
+                <li>{item}</li>
+              ))}
+            </ul>
+            <div class="project-links">
+              {project.links.map((link) => (
+                <a href={link.href} target="_blank" rel="noopener noreferrer">
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .proj-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding-top: 2.25rem;
+  }
+
+  .proj-detail-card {
+    padding: 1.55rem 1.65rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .proj-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.7rem;
+  }
+
+  .proj-detail-head h2 {
+    margin: 0;
+    font-size: 1.28rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .proj-detail-summary {
+    margin: 0 0 1.1rem;
+    font-size: 0.96rem;
+    line-height: 1.62;
+    color: var(--text-secondary);
+  }
+
+  .proj-highlights {
+    margin: 0 0 1.25rem;
+    padding-left: 1.25rem;
+    font-size: 0.92rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+  }
+
+  .proj-highlights li {
+    margin-bottom: 0.5rem;
+  }
+
+  .proj-highlights li::marker {
+    color: var(--accent);
+  }
+</style>

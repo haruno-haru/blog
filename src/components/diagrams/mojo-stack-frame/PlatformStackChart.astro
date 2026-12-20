@@ -1,0 +1,859 @@
+---
+// Interactive horizontal bar chart comparing Mojo 1.3.0 tiled_matmul_run stack frames
+// across four empirically measured targets against Erlang/OTP's 328 KiB Dirty CPU limit.
+
+const targets = [
+  {
+    id: 'linux-aarch64',
+    label: 'Linux aarch64',
+    sub: 'generic, neoverse-n2, neoverse-v3',
+    frameKib: 512,
+    frameHex: '0x80070 (512.2 KiB)',
+    beamStackKib: 328,
+    overflowsDefault: true,
+    defaultDelta: '+184 KiB over limit',
+    trampDelta: '3,584 KiB headroom',
+    verdictDefault: 'Vaults 64 KiB guard',
+    verdictTramp: 'Safe (12.5% used)',
+    detail:
+      'Every Linux aarch64 CPU profile and float dtype (f32, f64, bf16, f16) allocates an unprobed 512 KiB frame. On Erlang/OTP default 328 KiB Dirty CPU stacks, SP clears the 64 KiB guard gap by 120 KiB, corrupting neighbor stacks on 3 of 4 threads and faulting SEGV_ACCERR on the lowest-addressed thread.',
+  },
+  {
+    id: 'linux-x86-avx512',
+    label: 'Linux x86_64 AVX-512',
+    sub: 'skylake-avx512, znver4',
+    frameKib: 512,
+    frameHex: '0x80040 / 0x80140',
+    beamStackKib: 328,
+    overflowsDefault: true,
+    defaultDelta: '+184 KiB over limit',
+    trampDelta: '3,584 KiB headroom',
+    verdictDefault: 'Vaults 64 KiB guard',
+    verdictTramp: 'Safe (12.5% used)',
+    detail:
+      'Disassembling Mojo 1.3.0 for AVX-512 Linux CPUs revealed the exact same 512 KiB unprobed stack frame. Standard x86_64 CI runners lacked AVX-512, hiding this latent crash until kernels were compiled for AVX-512 servers.',
+  },
+  {
+    id: 'linux-x86-avx2',
+    label: 'Linux x86_64 AVX2',
+    sub: 'generic, haswell (CI runners)',
+    frameKib: 256,
+    frameHex: '0x40038 / 0x40120',
+    beamStackKib: 328,
+    overflowsDefault: false,
+    defaultDelta: '72 KiB headroom',
+    trampDelta: '3,840 KiB headroom',
+    verdictDefault: 'Fits default stack',
+    verdictTramp: 'Safe (6.3% used)',
+    detail:
+      'With AVX2 packing tile dimensions, tiled_matmul_run allocates 256 KiB on the stack. That stays inside Erlang/OTP default 328 KiB Dirty CPU stacks with roughly 72 KiB to spare, explaining why x86_64 CI stayed green throughout.',
+  },
+  {
+    id: 'macos-arm64',
+    label: 'macOS arm64',
+    sub: 'f64 / bf16 / f16 (<= 4 KiB AMX f32)',
+    frameKib: 64,
+    frameHex: '0x10000 (<= 4 KiB f32)',
+    beamStackKib: 364,
+    overflowsDefault: false,
+    defaultDelta: '300 KiB headroom',
+    trampDelta: '4,032 KiB headroom',
+    verdictDefault: 'Safe (AMX / 64 KiB)',
+    verdictTramp: 'Safe (1.6% used)',
+    detail:
+      'On macOS arm64, f32 matmul routes through Apple AMX (<= 4 KiB stack frame), and f64/bf16/f16 cap at 64 KiB. Paired with macOS BEAM Dirty CPU stacks at 364 KiB, local macOS test runs had 300 KiB of spare stack and never triggered the bug.',
+  },
+];
+---
+
+<figure class="breakout viz-card psc-root" data-viz="platform-stack">
+  <div class="viz-header">
+    <div>
+      <span class="viz-kicker">Empirical Disassembly Audit</span>
+      <h3 class="viz-title">Mojo 1.3.0 tiled_matmul_run Stack Frame Across Targets</h3>
+    </div>
+
+    <div class="psc-mode-toggle" role="group" aria-label="Stack limit comparison mode">
+      <button type="button" class="psc-mode-btn" data-psc-mode="default" aria-pressed="true">
+        Default BEAM (328 KiB)
+      </button>
+      <button type="button" class="psc-mode-btn" data-psc-mode="trampoline" aria-pressed="false">
+        4 MiB Trampoline
+      </button>
+    </div>
+  </div>
+
+  <div class="psc-body">
+    <div class="psc-legend" data-psc-legend>
+      <span class="psc-legend-item" data-psc-legend-default>
+        <span class="psc-swatch psc-swatch-limit" aria-hidden="true"></span>
+        <span>328 KiB BEAM Dirty CPU limit (+sssdcpu 40)</span>
+      </span>
+      <span class="psc-legend-item" data-psc-legend-default>
+        <span class="psc-swatch psc-swatch-guard" aria-hidden="true"></span>
+        <span>64 KiB guard gap (328 to 392 KiB)</span>
+      </span>
+      <span class="psc-legend-item psc-legend-hidden" data-psc-legend-tramp>
+        <span class="psc-swatch psc-swatch-safe" aria-hidden="true"></span>
+        <span>4,096 KiB (4 MiB) trampoline worker stack ceiling</span>
+      </span>
+    </div>
+
+    <!-- Axis legend header aligned with the bar rail -->
+    <div class="psc-grid-header" aria-hidden="true">
+      <div class="psc-label-spacer">Target Profile</div>
+      <div class="psc-axis-rail">
+        <div class="psc-axis-ticks" data-psc-ticks="default">
+          <span style="left: 0%;">0</span>
+          <span style="left: 22.22%;">128</span>
+          <span style="left: 44.44%;">256</span>
+          <span class="psc-tick-limit" style="left: 56.94%;">328</span>
+          <span style="left: 88.89%;">512 KiB</span>
+        </div>
+        <div class="psc-axis-ticks psc-ticks-hidden" data-psc-ticks="trampoline">
+          <span style="left: 0%;">0</span>
+          <span style="left: 12.5%;">512 KiB</span>
+          <span style="left: 25%;">1 MiB</span>
+          <span style="left: 50%;">2 MiB</span>
+          <span style="left: 75%;">3 MiB</span>
+          <span class="psc-tick-safe" style="left: 100%;">4 MiB</span>
+        </div>
+      </div>
+      <div class="psc-value-spacer">Frame</div>
+    </div>
+
+    <!-- Bar rows + continuous vertical reference overlays -->
+    <div class="psc-rows-wrap" data-psc-wrap data-mode="default">
+      <!-- Reference lines layered behind bars inside the rail column -->
+      <div class="psc-overlay-grid" aria-hidden="true">
+        <div></div>
+        <div class="psc-overlay-rail">
+          <!-- Default mode: 328 KiB limit line + 64 KiB guard gap shaded zone (328..392 of 576 KiB) -->
+          <div class="psc-guard-band" data-psc-guard-band></div>
+          <div class="psc-limit-line" data-psc-limit-line></div>
+          <!-- Trampoline mode: 4 MiB ceiling line -->
+          <div class="psc-tramp-line" data-psc-tramp-line></div>
+        </div>
+        <div></div>
+      </div>
+
+      {
+        targets.map((t, index) => (
+          <button
+            type="button"
+            class="psc-row"
+            data-psc-row={t.id}
+            data-selected={index === 0 ? 'true' : 'false'}
+            data-frame-kib={t.frameKib}
+            data-overflow={t.overflowsDefault ? 'true' : 'false'}
+            aria-pressed={index === 0 ? 'true' : 'false'}
+          >
+            <div class="psc-row-label">
+              <span class="psc-target-name">{t.label}</span>
+              <span class="psc-target-sub">{t.sub}</span>
+            </div>
+
+            <div class="psc-bar-rail">
+              <div
+                class:list={['psc-bar', t.overflowsDefault ? 'psc-bar-danger' : 'psc-bar-safe']}
+                data-psc-bar
+                style={`width: ${((t.frameKib / 576) * 100).toFixed(2)}%;`}
+              >
+                <span class="psc-bar-tag" data-psc-bar-tag>
+                  {t.verdictDefault}
+                </span>
+              </div>
+            </div>
+
+            <div class="psc-row-val">
+              <span class="psc-kib">{t.frameKib} KiB</span>
+              <span
+                class:list={['psc-delta', t.overflowsDefault ? 'is-danger' : 'is-safe']}
+                data-psc-delta
+              >
+                {t.defaultDelta}
+              </span>
+            </div>
+          </button>
+        ))
+      }
+    </div>
+
+    <!-- Click / Hover Detail Inspector -->
+    <div class="psc-inspector" aria-live="polite">
+      <div class="psc-inspector-grid">
+        <div class="psc-stat">
+          <span class="psc-stat-k">Target</span>
+          <span class="psc-stat-v" data-psc-d="label">Linux aarch64</span>
+        </div>
+        <div class="psc-stat">
+          <span class="psc-stat-k">Disassembled Frame</span>
+          <span class="psc-stat-v mono" data-psc-d="hex">0x80070 (512.2 KiB)</span>
+        </div>
+        <div class="psc-stat">
+          <span class="psc-stat-k">Active Stack Limit</span>
+          <span class="psc-stat-v mono" data-psc-d="limit">328 KiB (+sssdcpu 40)</span>
+        </div>
+        <div class="psc-stat">
+          <span class="psc-stat-k">Verdict</span>
+          <span class="psc-stat-v mono psc-v-danger" data-psc-d="verdict">
+            Vaults 64 KiB guard
+          </span>
+        </div>
+      </div>
+      <p class="psc-inspector-text" data-psc-d="detail">
+        Every Linux aarch64 CPU profile and float dtype (f32, f64, bf16, f16) allocates an unprobed
+        512 KiB frame. On Erlang/OTP default 328 KiB Dirty CPU stacks, SP clears the 64 KiB guard
+        gap by 120 KiB, corrupting neighbor stacks on 3 of 4 threads and faulting SEGV_ACCERR on the
+        lowest-addressed thread.
+      </p>
+    </div>
+  </div>
+
+  <figcaption class="viz-caption">
+    Click or hover any target row to inspect its disassembly details. Toggle to "4 MiB Trampoline"
+    to see the same frames on the persistent NIF trampoline worker stack.
+  </figcaption>
+</figure>
+
+<style>
+  .psc-mode-toggle {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    gap: 2px;
+  }
+
+  .psc-mode-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.73rem;
+    font-weight: 600;
+    padding: 0.34rem 0.72rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 160ms ease, color 160ms ease;
+    white-space: nowrap;
+  }
+
+  .psc-mode-btn:hover {
+    color: var(--text);
+  }
+
+  .psc-mode-btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .psc-body {
+    padding: 1.05rem 1.35rem 1.25rem;
+    background: var(--bg-elevated);
+  }
+
+  .psc-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 1.25rem;
+    margin-bottom: 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+  }
+
+  .psc-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .psc-legend-hidden {
+    display: none;
+  }
+
+  .psc-swatch {
+    display: inline-block;
+    width: 14px;
+    height: 10px;
+    border-radius: 2px;
+  }
+
+  .psc-swatch-limit {
+    width: 0;
+    height: 12px;
+    border-left: 2px dashed var(--danger);
+  }
+
+  .psc-swatch-guard {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--warn-soft),
+      var(--warn-soft) 3px,
+      transparent 3px,
+      transparent 6px
+    );
+    border: 1px solid var(--warn-border);
+  }
+
+  .psc-swatch-safe {
+    width: 0;
+    height: 12px;
+    border-left: 2px dashed var(--safe);
+  }
+
+  .psc-grid-header,
+  .psc-overlay-grid,
+  .psc-row {
+    display: grid;
+    grid-template-columns: 185px minmax(0, 1fr) 128px;
+    align-items: center;
+    gap: 0.9rem;
+  }
+
+  .psc-grid-header {
+    padding: 0 0.65rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.45rem;
+  }
+
+  .psc-label-spacer,
+  .psc-value-spacer {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .psc-value-spacer {
+    text-align: right;
+  }
+
+  .psc-axis-rail {
+    position: relative;
+    height: 1.2rem;
+  }
+
+  .psc-axis-ticks {
+    position: absolute;
+    inset: 0;
+    transition: opacity 220ms ease;
+  }
+
+  .psc-ticks-hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .psc-axis-ticks span {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .psc-axis-ticks span:first-child {
+    transform: translateX(0);
+  }
+
+  .psc-axis-ticks span:last-child {
+    transform: translateX(-100%);
+  }
+
+  .psc-tick-limit {
+    color: var(--danger) !important;
+    font-weight: 700;
+  }
+
+  .psc-tick-guard {
+    color: var(--warn) !important;
+    font-weight: 600;
+  }
+
+  .psc-tick-safe {
+    color: var(--safe) !important;
+    font-weight: 700;
+  }
+
+  /* Bar stack & vertical overlay */
+  .psc-rows-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .psc-overlay-grid {
+    position: absolute;
+    inset: 0;
+    padding-inline: 0.65rem;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .psc-overlay-rail {
+    position: relative;
+    height: 100%;
+  }
+
+  .psc-guard-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 56.94%;
+    width: 11.12%;
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--warn-soft),
+      var(--warn-soft) 4px,
+      transparent 4px,
+      transparent 8px
+    );
+    border-right: 1px dashed var(--warn-border);
+    transition: opacity 260ms ease;
+  }
+
+  .psc-limit-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 56.94%;
+    width: 0;
+    border-left: 2px dashed var(--danger);
+    transition: opacity 260ms ease;
+  }
+
+  .psc-tramp-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 0;
+    border-right: 2px dashed var(--safe);
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+
+  .psc-rows-wrap[data-mode="trampoline"] .psc-guard-band,
+  .psc-rows-wrap[data-mode="trampoline"] .psc-limit-line {
+    opacity: 0;
+  }
+
+  .psc-rows-wrap[data-mode="trampoline"] .psc-tramp-line {
+    opacity: 1;
+  }
+
+  /* Interactive target row button */
+  .psc-row {
+    position: relative;
+    z-index: 2;
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    padding: 0.62rem 0.65rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .psc-row:hover {
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
+  }
+
+  .psc-row[data-selected="true"] {
+    background: var(--surface);
+    border-color: var(--border-strong);
+  }
+
+  .psc-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .psc-target-name {
+    font-size: 0.88rem;
+    font-weight: 650;
+    color: var(--text);
+    line-height: 1.25;
+  }
+
+  .psc-target-sub {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .psc-bar-rail {
+    position: relative;
+    height: 1.9rem;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+  }
+
+  .psc-bar {
+    height: 100%;
+    min-width: 6px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    padding-inline: 0.5rem;
+    overflow: hidden;
+    transition:
+      width 560ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 280ms ease,
+      border-color 280ms ease;
+  }
+
+  .psc-bar-danger {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--danger) 78%, var(--accent)) 0%,
+      var(--danger) 100%
+    );
+  }
+
+  .psc-bar-safe {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--safe) 82%, #0f766e) 0%,
+      var(--safe) 100%
+    );
+  }
+
+  .psc-bar-tag {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+
+  .psc-rows-wrap[data-mode="trampoline"] .psc-bar-tag {
+    opacity: 0;
+  }
+
+  .psc-row-val {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.08rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .psc-kib {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .psc-delta {
+    font-size: 0.68rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .psc-delta.is-danger {
+    color: var(--danger);
+  }
+
+  .psc-delta.is-safe {
+    color: var(--safe);
+  }
+
+  /* Inspector Box */
+  .psc-inspector {
+    margin-top: 1.05rem;
+    padding: 0.95rem 1.05rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .psc-inspector-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding-bottom: 0.75rem;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .psc-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+
+  .psc-stat-k {
+    font-family: var(--font-mono);
+    font-size: 0.67rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .psc-stat-v {
+    font-size: 0.83rem;
+    font-weight: 650;
+    color: var(--text);
+    word-break: break-word;
+  }
+
+  .psc-v-danger {
+    color: var(--danger);
+  }
+
+  .psc-v-safe {
+    color: var(--safe);
+  }
+
+  .psc-inspector-text {
+    margin: 0;
+    font-size: 0.89rem;
+    line-height: 1.56;
+    color: var(--text-secondary);
+  }
+
+  @media (max-width: 740px) {
+    .psc-body {
+      padding: 0.95rem 0.9rem 1rem;
+    }
+
+    .psc-grid-header {
+      display: none;
+    }
+
+    .psc-overlay-grid {
+      display: none;
+    }
+
+    .psc-row {
+      grid-template-columns: 1fr auto;
+      grid-template-rows: auto auto;
+      gap: 0.45rem 0.75rem;
+    }
+
+    .psc-bar-rail {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+
+    .psc-inspector-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
+
+<script>
+  interface TargetRecord {
+    id: string;
+    label: string;
+    hex: string;
+    frameKib: number;
+    beamStackKib: number;
+    overflowsDefault: boolean;
+    defaultDelta: string;
+    trampDelta: string;
+    verdictDefault: string;
+    verdictTramp: string;
+    detail: string;
+  }
+
+  const TARGETS: Record<string, TargetRecord> = {
+    'linux-aarch64': {
+      id: 'linux-aarch64',
+      label: 'Linux aarch64',
+      hex: '0x80070 (512.2 KiB)',
+      frameKib: 512,
+      beamStackKib: 328,
+      overflowsDefault: true,
+      defaultDelta: '+184 KiB over limit',
+      trampDelta: '3,584 KiB headroom',
+      verdictDefault: 'Vaults 64 KiB guard',
+      verdictTramp: 'Safe (12.5% used)',
+      detail:
+        'Every Linux aarch64 CPU profile and float dtype (f32, f64, bf16, f16) allocates an unprobed 512 KiB frame. On Erlang/OTP default 328 KiB Dirty CPU stacks, SP clears the 64 KiB guard gap by 120 KiB, corrupting neighbor stacks on 3 of 4 threads and faulting SEGV_ACCERR on the lowest-addressed thread.',
+    },
+    'linux-x86-avx512': {
+      id: 'linux-x86-avx512',
+      label: 'Linux x86_64 AVX-512',
+      hex: '0x80040 / 0x80140',
+      frameKib: 512,
+      beamStackKib: 328,
+      overflowsDefault: true,
+      defaultDelta: '+184 KiB over limit',
+      trampDelta: '3,584 KiB headroom',
+      verdictDefault: 'Vaults 64 KiB guard',
+      verdictTramp: 'Safe (12.5% used)',
+      detail:
+        'Disassembling Mojo 1.3.0 for AVX-512 Linux CPUs revealed the exact same 512 KiB unprobed stack frame. Standard x86_64 CI runners lacked AVX-512, hiding this latent crash until kernels were compiled for AVX-512 servers.',
+    },
+    'linux-x86-avx2': {
+      id: 'linux-x86-avx2',
+      label: 'Linux x86_64 AVX2',
+      hex: '0x40038 / 0x40120',
+      frameKib: 256,
+      beamStackKib: 328,
+      overflowsDefault: false,
+      defaultDelta: '72 KiB headroom',
+      trampDelta: '3,840 KiB headroom',
+      verdictDefault: 'Fits default stack',
+      verdictTramp: 'Safe (6.3% used)',
+      detail:
+        'With AVX2 packing tile dimensions, tiled_matmul_run allocates 256 KiB on the stack. That stays inside Erlang/OTP default 328 KiB Dirty CPU stacks with roughly 72 KiB to spare, explaining why x86_64 CI stayed green throughout.',
+    },
+    'macos-arm64': {
+      id: 'macos-arm64',
+      label: 'macOS arm64',
+      hex: '0x10000 (<= 4 KiB f32)',
+      frameKib: 64,
+      beamStackKib: 364,
+      overflowsDefault: false,
+      defaultDelta: '300 KiB headroom',
+      trampDelta: '4,032 KiB headroom',
+      verdictDefault: 'Safe (AMX / 64 KiB)',
+      verdictTramp: 'Safe (1.6% used)',
+      detail:
+        'On macOS arm64, f32 matmul routes through Apple AMX (<= 4 KiB stack frame), and f64/bf16/f16 cap at 64 KiB. Paired with macOS BEAM Dirty CPU stacks at 364 KiB, local macOS test runs had 300 KiB of spare stack and never triggered the bug.',
+    },
+  };
+
+  function initPlatformChart(root: Element) {
+    let mode: 'default' | 'trampoline' = 'default';
+    let selectedId = 'linux-aarch64';
+
+    const modeBtns = root.querySelectorAll<HTMLButtonElement>('[data-psc-mode]');
+    const wrap = root.querySelector<HTMLElement>('[data-psc-wrap]');
+    const ticksDefault = root.querySelector<HTMLElement>('[data-psc-ticks="default"]');
+    const ticksTramp = root.querySelector<HTMLElement>('[data-psc-ticks="trampoline"]');
+    const legendDefault = root.querySelectorAll<HTMLElement>('[data-psc-legend-default]');
+    const legendTramp = root.querySelectorAll<HTMLElement>('[data-psc-legend-tramp]');
+    const rows = root.querySelectorAll<HTMLButtonElement>('[data-psc-row]');
+
+    const dLabel = root.querySelector<HTMLElement>('[data-psc-d="label"]');
+    const dHex = root.querySelector<HTMLElement>('[data-psc-d="hex"]');
+    const dLimit = root.querySelector<HTMLElement>('[data-psc-d="limit"]');
+    const dVerdict = root.querySelector<HTMLElement>('[data-psc-d="verdict"]');
+    const dDetail = root.querySelector<HTMLElement>('[data-psc-d="detail"]');
+
+    function updateInspector() {
+      const rec = TARGETS[selectedId];
+      if (!rec) return;
+      if (dLabel) dLabel.textContent = rec.label;
+      if (dHex) dHex.textContent = rec.hex;
+      if (dLimit) {
+        dLimit.textContent =
+          mode === 'trampoline'
+            ? '4,096 KiB (trampoline)'
+            : `${rec.beamStackKib} KiB (${rec.beamStackKib === 364 ? 'macOS default' : '+sssdcpu 40'})`;
+      }
+      if (dVerdict) {
+        const isBad = mode === 'default' && rec.overflowsDefault;
+        dVerdict.textContent = mode === 'trampoline' ? rec.verdictTramp : rec.verdictDefault;
+        dVerdict.classList.toggle('psc-v-danger', isBad);
+        dVerdict.classList.toggle('psc-v-safe', !isBad);
+      }
+      if (dDetail) dDetail.textContent = rec.detail;
+    }
+
+    function updateBars() {
+      const axisMax = mode === 'trampoline' ? 4096 : 576;
+      if (wrap) wrap.dataset.mode = mode;
+
+      ticksDefault?.classList.toggle('psc-ticks-hidden', mode !== 'default');
+      ticksTramp?.classList.toggle('psc-ticks-hidden', mode !== 'trampoline');
+      legendDefault.forEach((el) => el.classList.toggle('psc-legend-hidden', mode !== 'default'));
+      legendTramp.forEach((el) => el.classList.toggle('psc-legend-hidden', mode !== 'trampoline'));
+
+      modeBtns.forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.pscMode === mode ? 'true' : 'false');
+      });
+
+      rows.forEach((row) => {
+        const id = row.dataset.pscRow ?? '';
+        const rec = TARGETS[id];
+        if (!rec) return;
+
+        const isSel = id === selectedId;
+        row.dataset.selected = isSel ? 'true' : 'false';
+        row.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+
+        const bar = row.querySelector<HTMLElement>('[data-psc-bar]');
+        const tag = row.querySelector<HTMLElement>('[data-psc-bar-tag]');
+        const delta = row.querySelector<HTMLElement>('[data-psc-delta]');
+
+        const pct = Math.min(100, (rec.frameKib / axisMax) * 100);
+        const isBad = mode === 'default' && rec.overflowsDefault;
+
+        if (bar) {
+          bar.style.width = `${pct.toFixed(2)}%`;
+          bar.classList.toggle('psc-bar-danger', isBad);
+          bar.classList.toggle('psc-bar-safe', !isBad);
+        }
+        if (tag) {
+          tag.textContent = mode === 'trampoline' ? rec.verdictTramp : rec.verdictDefault;
+        }
+        if (delta) {
+          delta.textContent = mode === 'trampoline' ? rec.trampDelta : rec.defaultDelta;
+          delta.classList.toggle('is-danger', isBad);
+          delta.classList.toggle('is-safe', !isBad);
+        }
+      });
+
+      updateInspector();
+    }
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.pscMode as 'default' | 'trampoline' | undefined;
+        if (!next || next === mode) return;
+        mode = next;
+        updateBars();
+      });
+    });
+
+    rows.forEach((row) => {
+      const selectRow = () => {
+        const id = row.dataset.pscRow;
+        if (!id || id === selectedId) return;
+        selectedId = id;
+        rows.forEach((r) => {
+          const active = r.dataset.pscRow === selectedId;
+          r.dataset.selected = active ? 'true' : 'false';
+          r.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        updateInspector();
+      };
+      row.addEventListener('click', selectRow);
+      row.addEventListener('mouseenter', selectRow);
+    });
+
+    updateBars();
+  }
+
+  document.querySelectorAll('[data-viz="platform-stack"]').forEach(initPlatformChart);
+</script>

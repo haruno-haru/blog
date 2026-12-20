@@ -1,0 +1,1752 @@
+---
+// Interactive memory map illustrating BEAM Dirty CPU stack vaulting vs. the 4 MiB trampoline pool.
+---
+
+<figure class="breakout viz-card sv-root" data-viz="stack-vault">
+  <div class="viz-header">
+    <div>
+      <span class="viz-kicker">Interactive Memory Map</span>
+      <h3 class="viz-title">BEAM Dirty CPU Stack Layout vs. 512.2 KiB Unprobed Frame</h3>
+    </div>
+    <span class="sv-badge" data-sv-badge data-tone="neutral">Step 1 / 4: Ready</span>
+  </div>
+
+  <div class="sv-scenarios" role="tablist" aria-label="Memory layout scenarios">
+    <button
+      type="button"
+      class="sv-pill"
+      role="tab"
+      aria-selected="true"
+      data-sv-scenario="thread2"
+    >
+      Thread #2 (Silent Stack Corruption)
+    </button>
+    <button
+      type="button"
+      class="sv-pill"
+      role="tab"
+      aria-selected="false"
+      data-sv-scenario="thread0"
+    >
+      Thread #0 (Instant SIGSEGV)
+    </button>
+    <button
+      type="button"
+      class="sv-pill"
+      role="tab"
+      aria-selected="false"
+      data-sv-scenario="trampoline"
+    >
+      Fixed: 4 MiB Trampoline Pool
+    </button>
+  </div>
+
+  <div class="sv-canvas">
+    <svg
+      class="sv-svg"
+      viewBox="0 0 880 436"
+      role="img"
+      aria-label="Interactive memory map comparing Erlang Dirty CPU 328 KiB stacks against a 512.2 KiB Mojo stack frame and the 4 MiB trampoline pool"
+    >
+      <defs>
+        <pattern
+          id="sv-guard-hatch"
+          width="8"
+          height="8"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(45)"
+        >
+          <rect width="8" height="8" class="sv-hatch-bg"></rect>
+          <line x1="0" y1="0" x2="0" y2="8" stroke-width="2.5" class="sv-hatch-line"></line>
+        </pattern>
+
+        <pattern
+          id="sv-ro-hatch"
+          width="10"
+          height="10"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(-45)"
+        >
+          <rect width="10" height="10" class="sv-ro-bg"></rect>
+          <line x1="0" y1="0" x2="0" y2="10" stroke-width="1.2" class="sv-ro-line"></line>
+        </pattern>
+
+        <marker
+          id="sv-arrow-danger"
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sv-fill-danger"></path>
+        </marker>
+
+        <marker
+          id="sv-arrow-warn"
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sv-fill-warn"></path>
+        </marker>
+
+        <marker
+          id="sv-arrow-safe"
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sv-fill-safe"></path>
+        </marker>
+      </defs>
+
+      <!-- =================================================================
+           VIEW A: Contiguous BEAM Dirty CPU Virtual Memory (Thread #2 & #0)
+           ================================================================= -->
+      <g class="sv-view" data-sv-view="beam">
+        <!-- Address ruler -->
+        <text x="12" y="16" text-anchor="start" class="sv-axis-label">VIRTUAL ADDR (HIGH -&gt; LOW)</text>
+        <line x1="138" y1="26" x2="138" y2="414" class="sv-axis-line"></line>
+
+        <!-- Exact real GDB-aligned virtual addresses (392 KiB = 0x62000 stride) -->
+        <g class="sv-addr-ticks">
+          <line x1="134" y1="26" x2="142" y2="26" class="sv-axis-tick"></line>
+          <text x="130" y="30" text-anchor="end">0xffff6018c000</text>
+
+          <line x1="134" y1="106" x2="142" y2="106" class="sv-axis-tick"></line>
+          <text x="130" y="110" text-anchor="end">0xffff6012a000</text>
+
+          <line x1="134" y1="170" x2="142" y2="170" class="sv-axis-tick"></line>
+          <text x="130" y="174" text-anchor="end">0xffff600d8000</text>
+
+          <line x1="134" y1="186" x2="142" y2="186" class="sv-axis-tick"></line>
+          <text x="130" y="190" text-anchor="end">0xffff600c8000</text>
+
+          <line x1="134" y1="250" x2="142" y2="250" class="sv-axis-tick"></line>
+          <text x="130" y="254" text-anchor="end">0xffff60076000</text>
+
+          <line x1="134" y1="266" x2="142" y2="266" class="sv-axis-tick"></line>
+          <text x="130" y="270" text-anchor="end">0xffff60066000</text>
+
+          <line x1="134" y1="330" x2="142" y2="330" class="sv-axis-tick"></line>
+          <text x="130" y="334" text-anchor="end">0xffff60014000</text>
+
+          <line x1="134" y1="346" x2="142" y2="346" class="sv-axis-tick"></line>
+          <text x="130" y="350" text-anchor="end">0xffff60004000</text>
+
+          <line x1="134" y1="389" x2="142" y2="389" class="sv-axis-tick"></line>
+          <text x="130" y="393" text-anchor="end" data-sv-fault-addr class="sv-addr-highlight">
+            0xffff5ffe3990
+          </text>
+        </g>
+
+        <!-- Stack blocks (328 KiB = 64px, 64 KiB guard = 16px, stride 392 KiB = 80px) -->
+        <!-- Dirty CPU #3 -->
+        <rect x="148" y="26" width="368" height="64" rx="4" class="sv-stack-block"></rect>
+        <text x="160" y="47" class="sv-block-title">Dirty CPU Thread #3</text>
+        <text x="160" y="64" class="sv-block-sub">328 KiB stack (rw-p, +sssdcpu 40)</text>
+        <text x="504" y="47" text-anchor="end" class="sv-perm-tag">rw-p</text>
+
+        <!-- Guard #3 -->
+        <rect x="148" y="90" width="368" height="16" class="sv-guard-block" fill="url(#sv-guard-hatch)"></rect>
+        <text x="332" y="101.5" text-anchor="middle" class="sv-guard-text">64 KiB guard gap (PROT_NONE)</text>
+
+        <!-- Dirty CPU #2 -->
+        <rect x="148" y="106" width="368" height="64" rx="4" class="sv-stack-block" data-sv-block="t2"></rect>
+        <text x="160" y="132" class="sv-block-title">Dirty CPU Thread #2</text>
+        <text x="160" y="150" class="sv-block-sub">328 KiB stack (rw-p, caller in Scenario 1)</text>
+        <text x="504" y="150" text-anchor="end" class="sv-perm-tag">rw-p</text>
+
+        <!-- Guard #2 -->
+        <rect
+          x="148"
+          y="170"
+          width="368"
+          height="16"
+          class="sv-guard-block"
+          data-sv-guard="g2"
+          fill="url(#sv-guard-hatch)"
+        ></rect>
+        <text x="332" y="181.5" text-anchor="middle" class="sv-guard-text">
+          64 KiB guard gap (PROT_NONE)
+        </text>
+
+        <!-- Dirty CPU #1 -->
+        <rect x="148" y="186" width="368" height="64" rx="4" class="sv-stack-block" data-sv-block="t1"></rect>
+        <text x="160" y="204" class="sv-block-title">Dirty CPU Thread #1</text>
+        <text x="160" y="228" class="sv-block-sub sv-fade-sub" data-sv-t1-sub>
+          328 KiB stack (rw-p, active neighbor)
+        </text>
+        <text x="504" y="204" text-anchor="end" class="sv-perm-tag">rw-p</text>
+
+        <!-- Guard #1 -->
+        <rect x="148" y="250" width="368" height="16" class="sv-guard-block" fill="url(#sv-guard-hatch)"></rect>
+        <text x="332" y="261.5" text-anchor="middle" class="sv-guard-text">64 KiB guard gap (PROT_NONE)</text>
+
+        <!-- Dirty CPU #0 (lowest-addressed Dirty CPU thread) -->
+        <rect x="148" y="266" width="368" height="64" rx="4" class="sv-stack-block" data-sv-block="t0"></rect>
+        <text x="160" y="292" class="sv-block-title">Dirty CPU Thread #0</text>
+        <text x="160" y="310" class="sv-block-sub">328 KiB stack (lowest Dirty CPU thread)</text>
+        <text x="504" y="310" text-anchor="end" class="sv-perm-tag">rw-p</text>
+
+        <!-- Guard #0 -->
+        <rect
+          x="148"
+          y="330"
+          width="368"
+          height="16"
+          class="sv-guard-block"
+          data-sv-guard="g0"
+          fill="url(#sv-guard-hatch)"
+        ></rect>
+        <text x="332" y="341.5" text-anchor="middle" class="sv-guard-text">
+          64 KiB guard gap (PROT_NONE)
+        </text>
+
+        <!-- Read-Only VMA below Guard #0 -->
+        <rect x="148" y="346" width="368" height="68" rx="4" class="sv-ro-block" fill="url(#sv-ro-hatch)"></rect>
+        <text x="160" y="364" class="sv-block-title sv-ro-title">Read-Only Mapping (64 MiB VMA)</text>
+        <text x="160" y="392" class="sv-block-sub sv-fade-sub" data-sv-ro-sub>
+          0xffff5c008000..0xffff60000000 (unwritable)
+        </text>
+        <text x="504" y="364" text-anchor="end" class="sv-perm-tag sv-perm-ro">r--p</text>
+
+        <!-- Animated SP horizontal marker gliding smoothly via transform (below alert badges) -->
+        <g class="sv-sp-marker" data-sv-sp style="transform: translateY(116px);">
+          <line x1="146" y1="0" x2="518" y2="0" class="sv-sp-line" data-sv-sp-line></line>
+          <rect x="450" y="-10" width="60" height="20" rx="4" class="sv-sp-pill" data-sv-sp-pill></rect>
+          <text x="480" y="3.5" text-anchor="middle" class="sv-sp-pill-text">SP</text>
+          <circle cx="518" cy="0" r="4" class="sv-sp-dot" data-sv-sp-dot></circle>
+        </g>
+
+        <!-- Live corruption zone inside Thread #1 (opaque card, sits cleanly left of SP pill) -->
+        <g class="sv-corrupt-zone" data-sv-corrupt>
+          <rect x="154" y="214" width="288" height="28" rx="4" class="sv-corrupt-rect"></rect>
+          <text x="298" y="232" text-anchor="middle" class="sv-corrupt-label" data-sv-corrupt-label>
+            SILENT CORRUPTION (+120.2 KiB)
+          </text>
+        </g>
+
+        <!-- SIGSEGV burst inside Read-Only VMA (opaque card, sits cleanly left of SP pill) -->
+        <g class="sv-fault-zone" data-sv-fault>
+          <rect x="154" y="375" width="288" height="28" rx="4" class="sv-fault-rect"></rect>
+          <circle cx="172" cy="389" r="6.5" class="sv-fault-pulse"></circle>
+          <circle cx="172" cy="389" r="3.2" class="sv-fill-danger"></circle>
+          <text x="306" y="393" text-anchor="middle" class="sv-fault-label">
+            SIGSEGV (SEGV_ACCERR)
+          </text>
+        </g>
+
+        <!-- Curved Vault Arc leaping cleanly OVER the 64 KiB guard page -->
+        <g class="sv-arc-group" data-sv-arc-group>
+          <path
+            class="sv-vault-arc"
+            data-sv-arc
+            d="M 520 114 C 588 114, 588 219, 522 219"
+            fill="none"
+            stroke-width="3"
+            marker-end="url(#sv-arrow-warn)"
+          ></path>
+          <g class="sv-arc-callout" data-sv-arc-callout style="transform: translate(566px, 166px);">
+            <rect x="-32" y="-13" width="64" height="26" rx="13" class="sv-arc-chip"></rect>
+            <text x="0" y="4" text-anchor="middle" class="sv-arc-chip-text">-512.2 KiB</text>
+          </g>
+        </g>
+
+        <!-- Right-side Telemetry & Geometry Cards -->
+        <g transform="translate(604, 26)">
+          <rect width="262" height="178" rx="8" class="sv-panel"></rect>
+          <text x="14" y="23" class="sv-panel-kicker">LIVE REGISTER TELEMETRY</text>
+          <line x1="14" y1="33" x2="248" y2="33" class="sv-panel-divider"></line>
+
+          <text x="14" y="54" class="sv-kv-key">THREAD</text>
+          <text x="248" y="54" text-anchor="end" class="sv-kv-val" data-sv-kv="thread">
+            Dirty CPU #2
+          </text>
+
+          <text x="14" y="77" class="sv-kv-key">CALLER SP</text>
+          <text x="248" y="77" text-anchor="end" class="sv-kv-val" data-sv-kv="callerSp">
+            0xffff601279d0
+          </text>
+
+          <text x="14" y="100" class="sv-kv-key">ACTIVE SP</text>
+          <text x="248" y="100" text-anchor="end" class="sv-kv-val" data-sv-kv="activeSp">
+            0xffff601279d0
+          </text>
+
+          <text x="14" y="123" class="sv-kv-key">SP DELTA</text>
+          <text x="248" y="123" text-anchor="end" class="sv-kv-val" data-sv-kv="delta">0 B</text>
+
+          <text x="14" y="146" class="sv-kv-key">TARGET VMA</text>
+          <text x="248" y="146" text-anchor="end" class="sv-kv-val" data-sv-kv="vma">
+            Thread #2 (rw-p)
+          </text>
+
+          <text x="14" y="168" class="sv-kv-key">MMU RESULT</text>
+          <text x="248" y="168" text-anchor="end" class="sv-kv-val" data-sv-kv="mmu">
+            Normal entry
+          </text>
+        </g>
+
+        <g transform="translate(604, 218)">
+          <rect width="262" height="196" rx="8" class="sv-panel"></rect>
+          <text x="14" y="23" class="sv-panel-kicker">WHY THE GUARD PAGE MISSES</text>
+          <line x1="14" y1="33" x2="248" y2="33" class="sv-panel-divider"></line>
+
+          <text x="14" y="56" class="sv-kv-key">BEAM stack</text>
+          <text x="248" y="56" text-anchor="end" class="sv-kv-val">328 KiB</text>
+
+          <text x="14" y="78" class="sv-kv-key">Guard gap</text>
+          <text x="248" y="78" text-anchor="end" class="sv-kv-val">64 KiB</text>
+
+          <text x="14" y="100" class="sv-kv-key">Thread stride</text>
+          <text x="248" y="100" text-anchor="end" class="sv-kv-val">392 KiB</text>
+
+          <text x="14" y="122" class="sv-kv-key">Mojo frame</text>
+          <text x="248" y="122" text-anchor="end" class="sv-kv-val sv-text-danger">512.2 KiB</text>
+
+          <line x1="14" y1="136" x2="248" y2="136" class="sv-panel-divider"></line>
+
+          <text x="14" y="156" class="sv-note-line">Single unprobed sub sp skips</text>
+          <text x="14" y="172" class="sv-note-line">over the 64 KiB PROT_NONE gap</text>
+          <text x="14" y="188" class="sv-note-line">by 120.2 KiB (512.2 - 392).</text>
+        </g>
+      </g>
+
+      <!-- =================================================================
+           VIEW B: Fixed 4 MiB Trampoline Pool (Scenario 3)
+           ================================================================= -->
+      <g class="sv-view sv-view-hidden" data-sv-view="trampoline">
+        <!-- Left column: Erlang Dirty CPU #0 -->
+        <text x="24" y="24" class="sv-axis-label">ERLANG DIRTY CPU #0 (CALLER)</text>
+
+        <rect x="24" y="38" width="276" height="172" rx="6" class="sv-stack-block sv-block-safe-outline"></rect>
+        <text x="38" y="60" class="sv-block-title">Dirty CPU Thread #0</text>
+        <text x="38" y="77" class="sv-block-sub">328 KiB stack (rw-p, default)</text>
+
+        <!-- Safe NIF entry frame parked at top -->
+        <rect x="36" y="88" width="252" height="32" rx="4" class="sv-safe-frame"></rect>
+        <text x="48" y="108" class="sv-safe-frame-text">nif_cpu_invoke (~10 KiB used)</text>
+        <text x="278" y="108" text-anchor="end" class="sv-sp-inline">SP</text>
+
+        <!-- TLS probe card inside caller stack -->
+        <rect x="36" y="132" width="252" height="64" rx="5" class="sv-probe-box" data-sv-tramp-probe></rect>
+        <text x="48" y="151" class="sv-probe-kicker">_Thread_local STACK PROBE</text>
+        <text x="48" y="169" class="sv-probe-line">caller_stack = 328 KiB &lt; 2 MiB</text>
+        <text x="48" y="185" class="sv-probe-line sv-text-safe">Action: dispatch to trampoline</text>
+
+        <!-- Guard #0 untouched -->
+        <rect x="24" y="210" width="276" height="22" class="sv-guard-block" fill="url(#sv-guard-hatch)"></rect>
+        <text x="162" y="224.5" text-anchor="middle" class="sv-guard-text">64 KiB guard gap (untouched)</text>
+
+        <!-- Read-only VMA below untouched -->
+        <rect x="24" y="232" width="276" height="54" rx="5" class="sv-ro-block" fill="url(#sv-ro-hatch)"></rect>
+        <text x="38" y="254" class="sv-block-title sv-ro-title">64 MiB Read-Only VMA (r--p)</text>
+        <text x="38" y="271" class="sv-block-sub">Never approached by caller SP</text>
+
+        <!-- Orthogonal pool invariant note -->
+        <rect x="24" y="300" width="276" height="114" rx="8" class="sv-panel"></rect>
+        <text x="38" y="322" class="sv-panel-kicker">FAST PATH &amp; ISOLATION</text>
+        <line x1="38" y1="331" x2="286" y2="331" class="sv-panel-divider"></line>
+        <text x="38" y="350" class="sv-note-line">1. Non-cpu_ctx kernels (&lt;= 16 KiB)</text>
+        <text x="38" y="366" class="sv-note-line">   run directly here (0 TLS reads).</text>
+        <text x="38" y="386" class="sv-note-line">2. Separate from DfmCpuPool so</text>
+        <text x="38" y="402" class="sv-note-line">   parallel ops keep full speed.</text>
+
+        <!-- Center Dispatch Bridge -->
+        <g class="sv-bridge" data-sv-bridge>
+          <!-- Forward dispatch arrow -->
+          <path
+            d="M 304 104 L 444 104"
+            class="sv-bridge-line"
+            data-sv-bridge-fwd
+            fill="none"
+            stroke-width="2.75"
+            marker-end="url(#sv-arrow-safe)"
+          ></path>
+          <text x="374" y="94" text-anchor="middle" class="sv-bridge-label" data-sv-bridge-fwd-lbl>dispatch job</text>
+          <text x="374" y="120" text-anchor="middle" class="sv-bridge-sub">cpu_ctx != 0</text>
+
+          <!-- Return arrow (Step 3) -->
+          <path
+            d="M 444 164 L 304 164"
+            class="sv-bridge-line sv-bridge-ret"
+            data-sv-bridge-ret
+            fill="none"
+            stroke-width="2.75"
+            marker-end="url(#sv-arrow-safe)"
+          ></path>
+          <text x="374" y="154" text-anchor="middle" class="sv-bridge-label" data-sv-bridge-ret-lbl>
+            ok (result)
+          </text>
+
+          <!-- Pool badge -->
+          <rect x="312" y="196" width="124" height="58" rx="7" class="sv-panel"></rect>
+          <text x="374" y="216" text-anchor="middle" class="sv-pool-title">Trampoline Pool</text>
+          <text x="374" y="233" text-anchor="middle" class="sv-pool-sub">16 joinable slots</text>
+          <text x="374" y="246" text-anchor="middle" class="sv-pool-sub">+ 1-shot fallback</text>
+        </g>
+
+        <!-- Right column: 4 MiB Trampoline Worker Stack (proportional: 320px = 4,096 KiB) -->
+        <text x="454" y="24" class="sv-axis-label">TRAMPOLINE WORKER SLOT #0 (4,096 KiB = 4 MiB STACK)</text>
+
+        <!-- Full 4 MiB container -->
+        <rect x="454" y="38" width="402" height="320" rx="6" class="sv-tramp-stack"></rect>
+
+        <!-- Headroom region (bottom 87.5%) -->
+        <rect x="458" y="82" width="394" height="272" rx="4" class="sv-headroom-fill" data-sv-headroom></rect>
+        <text x="655" y="206" text-anchor="middle" class="sv-headroom-big">
+          3,583.8 KiB (~3.5 MiB)
+        </text>
+        <text x="655" y="226" text-anchor="middle" class="sv-headroom-sub">
+          safe stack headroom remaining (87.5%)
+        </text>
+        <text x="655" y="248" text-anchor="middle" class="sv-headroom-note" data-sv-tramp-write>
+          stp x8, x3, [sp, #96] lands safely inside rw-p stack
+        </text>
+
+        <!-- Mojo 512.2 KiB frame (exact 12.5% = 40px of 320px!) -->
+        <rect
+          x="458"
+          y="42"
+          width="394"
+          height="40"
+          rx="4"
+          class="sv-tramp-frame"
+          data-sv-tramp-frame
+        ></rect>
+        <text x="470" y="59" class="sv-tramp-frame-title" data-sv-tramp-frame-text>
+          tiled_matmul_run: 512.2 KiB (12.5%)
+        </text>
+        <text x="470" y="74" class="sv-tramp-frame-sub" data-sv-tramp-frame-sub>
+          sub sp, sp, #0x80, lsl #12 + #0x70
+        </text>
+
+        <!-- Trampoline SP marker line -->
+        <g class="sv-tramp-sp" data-sv-tramp-sp style="transform: translateY(44px);">
+          <line x1="452" y1="0" x2="858" y2="0" class="sv-sp-line sv-sp-safe"></line>
+          <rect x="784" y="-11" width="70" height="22" rx="4" class="sv-sp-pill sv-sp-pill-safe"></rect>
+          <text x="819" y="4" text-anchor="middle" class="sv-sp-pill-text">SP</text>
+        </g>
+
+        <!-- Trampoline guard page 3.5 MiB away -->
+        <rect x="454" y="358" width="402" height="20" class="sv-guard-block" fill="url(#sv-guard-hatch)"></rect>
+        <text x="655" y="371.5" text-anchor="middle" class="sv-guard-text">
+          Worker guard page (3.5 MiB below SP, never approached)
+        </text>
+
+        <!-- Affinity note -->
+        <rect x="454" y="388" width="402" height="26" rx="5" class="sv-panel"></rect>
+        <text x="655" y="405" text-anchor="middle" class="sv-pool-sub">
+          Linux CPU affinity runs inside worker; BEAM scheduler affinity stays intact
+        </text>
+      </g>
+    </svg>
+  </div>
+
+  <!-- Playback Controls + Live Step Narration -->
+  <div class="sv-footer">
+    <div class="sv-controls">
+      <div class="sv-btn-group">
+        <button type="button" class="sv-btn sv-btn-primary" data-sv-play>
+          <span class="sv-btn-icon" data-sv-play-icon aria-hidden="true">&#9654;</span>
+          <span data-sv-play-label>Play Animation</span>
+        </button>
+        <button type="button" class="sv-btn" data-sv-step>Step</button>
+        <button type="button" class="sv-btn" data-sv-reset>Reset</button>
+      </div>
+
+      <div class="sv-step-dots" role="group" aria-label="Animation steps">
+        <button type="button" class="sv-dot" data-sv-dot="0" aria-label="Step 1">1</button>
+        <button type="button" class="sv-dot" data-sv-dot="1" aria-label="Step 2">2</button>
+        <button type="button" class="sv-dot" data-sv-dot="2" aria-label="Step 3">3</button>
+        <button type="button" class="sv-dot" data-sv-dot="3" aria-label="Step 4">4</button>
+      </div>
+    </div>
+
+    <div class="sv-narration" aria-live="polite">
+      <div class="sv-narration-top">
+        <code class="sv-insn" data-sv-insn>nif_cpu_invoke -&gt; dfm_entry</code>
+        <span class="sv-step-counter" data-sv-counter>Step 1 of 4</span>
+      </div>
+      <p class="sv-narration-text" data-sv-narration>
+        Erlang Dirty CPU Thread #2 enters the Mojo matmul NIF with a normal caller stack pointer near the top of its 328 KiB stack.
+      </p>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .sv-badge {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.28rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease;
+  }
+
+  .sv-badge[data-tone="warn"] {
+    background: var(--warn-soft);
+    border-color: var(--warn-border);
+    color: var(--warn);
+  }
+
+  .sv-badge[data-tone="danger"] {
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+
+  .sv-badge[data-tone="safe"] {
+    background: var(--safe-soft);
+    border-color: var(--safe-border);
+    color: var(--safe);
+  }
+
+  .sv-scenarios {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.85rem 1.35rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+  }
+
+  .sv-pill {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 0.82rem;
+    font-weight: 550;
+    padding: 0.42rem 0.78rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  }
+
+  .sv-pill:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .sv-pill[aria-selected="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .sv-canvas {
+    padding: 1rem 1.15rem 0.75rem;
+    background: var(--bg-elevated);
+  }
+
+  .sv-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+  }
+
+  .sv-view {
+    transition: opacity 280ms ease;
+  }
+
+  .sv-view-hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* SVG semantic colors bound to theme variables */
+  .sv-axis-label {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    fill: var(--text-muted);
+  }
+
+  .sv-axis-line,
+  .sv-axis-tick {
+    stroke: var(--border-strong);
+    stroke-width: 1;
+  }
+
+  .sv-addr-ticks text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    fill: var(--text-muted);
+  }
+
+  .sv-addr-highlight {
+    opacity: 0.35;
+    transition: opacity 260ms ease, fill 260ms ease;
+  }
+
+  .sv-addr-highlight.is-hot {
+    opacity: 1;
+    fill: var(--danger) !important;
+    font-weight: 700;
+  }
+
+  .sv-stack-block {
+    fill: var(--surface);
+    stroke: var(--border-strong);
+    stroke-width: 1.25;
+    transition: fill 240ms ease, stroke 240ms ease;
+  }
+
+  .sv-stack-block.is-caller {
+    fill: var(--safe-soft);
+    stroke: var(--safe);
+    stroke-width: 1.75;
+  }
+
+  .sv-stack-block.is-victim {
+    fill: var(--warn-soft);
+    stroke: var(--warn);
+    stroke-width: 1.75;
+  }
+
+  .sv-block-safe-outline {
+    fill: var(--safe-soft);
+    stroke: var(--safe-border);
+  }
+
+  .sv-block-title {
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 650;
+    fill: var(--text);
+  }
+
+  .sv-block-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--text-muted);
+  }
+
+  .sv-fade-sub {
+    transition: opacity 220ms ease;
+  }
+
+  .sv-fade-sub.is-hidden {
+    opacity: 0;
+  }
+
+  .sv-perm-tag {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    fill: var(--safe);
+  }
+
+  .sv-perm-ro {
+    fill: var(--vma);
+  }
+
+  .sv-hatch-bg {
+    fill: var(--warn-soft);
+  }
+
+  .sv-hatch-line {
+    stroke: var(--warn-border);
+  }
+
+  .sv-guard-block {
+    stroke: var(--warn-border);
+    stroke-width: 1;
+    transition: stroke 240ms ease, stroke-width 240ms ease;
+  }
+
+  .sv-guard-block.is-vaulted {
+    stroke: var(--warn);
+    stroke-width: 1.8;
+  }
+
+  .sv-guard-text {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--warn);
+  }
+
+  .sv-ro-bg {
+    fill: var(--vma-soft);
+  }
+
+  .sv-ro-line {
+    stroke: var(--vma-border);
+  }
+
+  .sv-ro-block {
+    stroke: var(--vma-border);
+    stroke-width: 1.25;
+  }
+
+  .sv-ro-title {
+    fill: var(--text-secondary);
+  }
+
+  .sv-fill-danger {
+    fill: var(--danger);
+  }
+
+  .sv-fill-warn {
+    fill: var(--warn);
+  }
+
+  .sv-fill-safe {
+    fill: var(--safe);
+  }
+
+  .sv-text-danger {
+    fill: var(--danger) !important;
+  }
+
+  .sv-text-safe {
+    fill: var(--safe) !important;
+  }
+
+  .sv-text-warn {
+    fill: var(--warn) !important;
+  }
+
+  /* Corruption and Fault Overlays */
+  .sv-corrupt-zone,
+  .sv-fault-zone {
+    opacity: 0;
+    transition: opacity 280ms ease;
+    pointer-events: none;
+  }
+
+  .sv-corrupt-zone.is-visible,
+  .sv-fault-zone.is-visible {
+    opacity: 1;
+  }
+
+  .sv-corrupt-rect {
+    fill: color-mix(in srgb, var(--warn) 16%, var(--bg-elevated));
+    stroke: var(--warn);
+    stroke-width: 1.75;
+    stroke-dasharray: 5 3;
+  }
+
+  .sv-corrupt-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    fill: var(--warn);
+  }
+
+  .sv-fault-rect {
+    fill: color-mix(in srgb, var(--danger) 16%, var(--bg-elevated));
+    stroke: var(--danger);
+    stroke-width: 1.85;
+  }
+
+  .sv-fault-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    fill: var(--danger);
+  }
+
+  .sv-fault-pulse {
+    fill: var(--danger-soft);
+    stroke: var(--danger);
+    stroke-width: 1.25;
+    animation: sv-pulse 1.5s ease-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  @keyframes sv-pulse {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(1.9);
+      opacity: 0;
+    }
+  }
+
+  /* SP Pointer Marker */
+  .sv-sp-marker,
+  .sv-tramp-sp {
+    transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sv-sp-line {
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-dasharray: 4 3;
+    transition: stroke 240ms ease;
+  }
+
+  .sv-sp-line.is-warn {
+    stroke: var(--warn);
+  }
+
+  .sv-sp-line.is-danger {
+    stroke: var(--danger);
+  }
+
+  .sv-sp-line.sv-sp-safe {
+    stroke: var(--safe);
+  }
+
+  .sv-sp-pill {
+    fill: var(--accent);
+    transition: fill 240ms ease;
+  }
+
+  .sv-sp-pill.is-warn {
+    fill: var(--warn);
+  }
+
+  .sv-sp-pill.is-danger {
+    fill: var(--danger);
+  }
+
+  .sv-sp-pill.sv-sp-pill-safe {
+    fill: var(--safe);
+  }
+
+  .sv-sp-pill-text {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    fill: #ffffff;
+  }
+
+  .sv-sp-dot {
+    fill: var(--accent);
+    transition: fill 240ms ease;
+  }
+
+  .sv-sp-dot.is-warn {
+    fill: var(--warn);
+  }
+
+  .sv-sp-dot.is-danger {
+    fill: var(--danger);
+  }
+
+  /* Vault Arc */
+  .sv-arc-group {
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+
+  .sv-arc-group.is-visible {
+    opacity: 1;
+  }
+
+  .sv-vault-arc {
+    stroke: var(--warn);
+    stroke-dasharray: 260;
+    stroke-dashoffset: 260;
+    transition: stroke-dashoffset 680ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms ease;
+  }
+
+  .sv-arc-group.is-visible .sv-vault-arc {
+    stroke-dashoffset: 0;
+  }
+
+  .sv-vault-arc.is-danger {
+    stroke: var(--danger);
+  }
+
+  .sv-arc-chip {
+    fill: var(--bg-elevated);
+    stroke: var(--border-strong);
+    stroke-width: 1.25;
+  }
+
+  .sv-arc-chip-text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    fill: var(--text);
+  }
+
+  /* Side panels */
+  .sv-panel {
+    fill: var(--surface);
+    stroke: var(--border);
+    stroke-width: 1.2;
+  }
+
+  .sv-panel-kicker {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    fill: var(--text-muted);
+  }
+
+  .sv-panel-divider {
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+
+  .sv-kv-key {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--text-muted);
+  }
+
+  .sv-kv-val {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 650;
+    fill: var(--text);
+  }
+
+  .sv-note-line {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--text-secondary);
+  }
+
+  /* Trampoline View Elements */
+  .sv-safe-frame {
+    fill: var(--bg-elevated);
+    stroke: var(--safe);
+    stroke-width: 1.5;
+  }
+
+  .sv-safe-frame-text {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    fill: var(--text);
+  }
+
+  .sv-sp-inline {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    fill: var(--safe);
+  }
+
+  .sv-probe-box {
+    fill: var(--bg-elevated);
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+    transition: stroke 240ms ease, fill 240ms ease;
+  }
+
+  .sv-probe-box.is-active {
+    stroke: var(--safe);
+    fill: var(--safe-soft);
+  }
+
+  .sv-probe-kicker {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    fill: var(--text-muted);
+  }
+
+  .sv-probe-line {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--text-secondary);
+  }
+
+  .sv-bridge-line {
+    stroke: var(--safe);
+    stroke-dasharray: 160;
+    stroke-dashoffset: 160;
+    transition: stroke-dashoffset 520ms ease, opacity 250ms ease;
+    opacity: 0.25;
+  }
+
+  .sv-bridge-line.is-active {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  .sv-bridge-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    fill: var(--safe);
+    opacity: 0.35;
+    transition: opacity 250ms ease;
+  }
+
+  .sv-bridge-label.is-active {
+    opacity: 1;
+  }
+
+  .sv-bridge-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    fill: var(--text-muted);
+  }
+
+  .sv-pool-title {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 700;
+    fill: var(--text);
+  }
+
+  .sv-pool-sub {
+    font-family: var(--font-mono);
+    font-size: 9.8px;
+    fill: var(--text-muted);
+  }
+
+  .sv-tramp-stack {
+    fill: var(--surface);
+    stroke: var(--safe);
+    stroke-width: 1.6;
+  }
+
+  .sv-headroom-fill {
+    fill: var(--safe-soft);
+    opacity: 0.35;
+    transition: opacity 320ms ease;
+  }
+
+  .sv-headroom-fill.is-active {
+    opacity: 1;
+  }
+
+  .sv-headroom-big {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 700;
+    fill: var(--safe);
+  }
+
+  .sv-headroom-sub {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 550;
+    fill: var(--text-secondary);
+  }
+
+  .sv-headroom-note {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--text-muted);
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+
+  .sv-headroom-note.is-active {
+    opacity: 1;
+    fill: var(--safe);
+  }
+
+  .sv-tramp-frame {
+    fill: var(--accent-soft);
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    transform-box: fill-box;
+    transform-origin: top left;
+    transform: scaleY(0);
+    transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sv-tramp-frame.is-allocated {
+    transform: scaleY(1);
+  }
+
+  .sv-tramp-frame-title {
+    font-family: var(--font-mono);
+    font-size: 10.8px;
+    font-weight: 700;
+    fill: var(--accent);
+    opacity: 0;
+    transition: opacity 260ms ease 180ms;
+  }
+
+  .sv-tramp-frame-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    fill: var(--text-secondary);
+    opacity: 0;
+    transition: opacity 260ms ease 180ms;
+  }
+
+  .sv-tramp-frame-title.is-allocated,
+  .sv-tramp-frame-sub.is-allocated {
+    opacity: 1;
+  }
+
+  /* Controls & Narration Bar */
+  .sv-footer {
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    padding: 0.95rem 1.35rem 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .sv-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .sv-btn-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .sv-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.44rem 0.82rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.83rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .sv-btn:hover {
+    background: var(--surface-hover);
+  }
+
+  .sv-btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .sv-btn-primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    color: #ffffff;
+  }
+
+  .sv-btn-icon {
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+
+  .sv-step-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .sv-dot {
+    appearance: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .sv-dot:hover {
+    color: var(--text);
+    border-color: var(--text-muted);
+  }
+
+  .sv-dot[data-active="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .sv-narration {
+    padding: 0.8rem 0.95rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+  }
+
+  .sv-narration-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .sv-insn {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 4px;
+    padding: 0.14rem 0.45rem;
+  }
+
+  .sv-step-counter {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .sv-narration-text {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+
+  @media (max-width: 640px) {
+    .sv-scenarios,
+    .sv-footer {
+      padding-inline: 1rem;
+    }
+
+    .sv-canvas {
+      padding: 0.75rem 0.5rem 0.5rem;
+    }
+  }
+</style>
+
+<script>
+  interface StepData {
+    badge: string;
+    tone: 'neutral' | 'warn' | 'danger' | 'safe';
+    insn: string;
+    narration: string;
+    spY?: number;
+    trampSpY?: number;
+    showArc?: boolean;
+    arcPath?: string;
+    arcChipPos?: string;
+    arcDanger?: boolean;
+    showCorrupt?: boolean;
+    showFault?: boolean;
+    trampAllocated?: boolean;
+    trampBridgeFwd?: boolean;
+    trampBridgeRet?: boolean;
+    trampProbeActive?: boolean;
+    trampWriteActive?: boolean;
+    kv?: {
+      thread: string;
+      callerSp: string;
+      activeSp: string;
+      delta: string;
+      vma: string;
+      mmu: string;
+      mmuTone?: 'neutral' | 'warn' | 'danger' | 'safe';
+    };
+  }
+
+  type ScenarioKey = 'thread2' | 'thread0' | 'trampoline';
+
+  const SCENARIOS: Record<ScenarioKey, StepData[]> = {
+    thread2: [
+      {
+        badge: 'Step 1 / 4: NIF Entry',
+        tone: 'neutral',
+        insn: 'nif_cpu_invoke -> dfm_entry',
+        narration:
+          'Erlang Dirty CPU Thread #2 enters the Mojo matmul NIF near the top of its 328 KiB stack (0xffff601279d0). Directly below its 64 KiB guard gap sits Dirty CPU Thread #1.',
+        spY: 116,
+        showArc: false,
+        showCorrupt: false,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #2',
+          callerSp: '0xffff601279d0',
+          activeSp: '0xffff601279d0',
+          delta: '0 B',
+          vma: 'Thread #2 (rw-p)',
+          mmu: 'Normal entry',
+        },
+      },
+      {
+        badge: 'Step 2 / 4: Vaulted Guard Page',
+        tone: 'warn',
+        insn: 'sub sp, sp, #0x80, lsl #12  // -512 KiB',
+        narration:
+          'The tiled_matmul_run prologue subtracts 524,496 bytes (512.2 KiB) in two instructions without stack probing. SP leaps completely over the 64 KiB PROT_NONE guard gap without touching it.',
+        spY: 228,
+        showArc: true,
+        arcPath: 'M 520 116 C 588 116, 588 228, 522 228',
+        arcChipPos: 'translate(566px, 172px)',
+        arcDanger: false,
+        showCorrupt: false,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #2',
+          callerSp: '0xffff601279d0',
+          activeSp: '0xffff600a7960',
+          delta: '-512.2 KiB',
+          vma: 'Thread #1 (rw-p!)',
+          mmu: 'Guard bypassed',
+          mmuTone: 'warn',
+        },
+      },
+      {
+        badge: 'Step 3 / 4: Inside Neighbor Stack',
+        tone: 'warn',
+        insn: 'sp = 0xffff600a7960 (120.2 KiB into Thread #1)',
+        narration:
+          'Because adjacent Dirty CPU threads sit 392 KiB apart (328 KiB stack + 64 KiB guard), a 512.2 KiB jump lands 120.2 KiB deep inside Thread #1, whose memory is mapped writable (rw-p).',
+        spY: 228,
+        showArc: true,
+        arcPath: 'M 520 116 C 588 116, 588 228, 522 228',
+        arcChipPos: 'translate(566px, 172px)',
+        arcDanger: false,
+        showCorrupt: true,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #2',
+          callerSp: '0xffff601279d0',
+          activeSp: '0xffff600a7960',
+          delta: '-512.2 KiB',
+          vma: 'Thread #1 (rw-p!)',
+          mmu: 'No fault raised',
+          mmuTone: 'warn',
+        },
+      },
+      {
+        badge: 'Step 4 / 4: Silent Stack Corruption',
+        tone: 'danger',
+        insn: 'stp x8, x3, [sp, #96]  // overwrites Thread #1',
+        narration:
+          'The first register spill writes straight into Thread #1. If Thread #1 is idle, the call returns 0 cleanly. If Thread #1 is active, its live stack frame is silently corrupted. Three of four threads behave this way.',
+        spY: 228,
+        showArc: true,
+        arcPath: 'M 520 116 C 588 116, 588 228, 522 228',
+        arcChipPos: 'translate(566px, 172px)',
+        arcDanger: true,
+        showCorrupt: true,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #2',
+          callerSp: '0xffff601279d0',
+          activeSp: '0xffff600a7960',
+          delta: '-512.2 KiB',
+          vma: 'Thread #1 (rw-p!)',
+          mmu: 'SILENT CORRUPT',
+          mmuTone: 'danger',
+        },
+      },
+    ],
+
+    thread0: [
+      {
+        badge: 'Step 1 / 4: Lowest Dirty CPU Thread',
+        tone: 'neutral',
+        insn: 'nif_cpu_invoke -> dfm_entry (LWP 18806)',
+        narration:
+          'Dirty CPU Thread #0 sits at the bottom of the Dirty CPU stack cluster (0xffff60014000..0xffff60066000), directly above a 64 MiB read-only VMA. Caller SP enters at 0xffff60063990.',
+        spY: 274,
+        showArc: false,
+        showCorrupt: false,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #0',
+          callerSp: '0xffff60063990',
+          activeSp: '0xffff60063990',
+          delta: '0 B',
+          vma: 'Thread #0 (rw-p)',
+          mmu: 'Normal entry',
+        },
+      },
+      {
+        badge: 'Step 2 / 4: Vaulted Guard Page',
+        tone: 'warn',
+        insn: 'sub sp, sp, #0x80, lsl #12  // -512 KiB',
+        narration:
+          'The unprobed prologue subtracts 512.2 KiB from SP in one leap, jumping clean over Guard #0 (0xffff60004000..0xffff60014000) without triggering a guard-page fault.',
+        spY: 389,
+        showArc: true,
+        arcPath: 'M 520 274 C 588 274, 588 389, 522 389',
+        arcChipPos: 'translate(566px, 331px)',
+        arcDanger: false,
+        showCorrupt: false,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #0',
+          callerSp: '0xffff60063990',
+          activeSp: '0xffff5ffe3990',
+          delta: '-512.2 KiB',
+          vma: '64 MiB (r--p)',
+          mmu: 'Guard bypassed',
+          mmuTone: 'warn',
+        },
+      },
+      {
+        badge: 'Step 3 / 4: Landed in Read-Only VMA',
+        tone: 'danger',
+        insn: 'sp = 0xffff5ffe3990 (inside r--p mapping)',
+        narration:
+          'Post-prologue SP now points at 0xffff5ffe3990, deep inside the 64 MiB read-only VMA (0xffff5c008000..0xffff60000000). The CPU has not stored through SP yet, so execution continues a few instructions further.',
+        spY: 389,
+        showArc: true,
+        arcPath: 'M 520 274 C 588 274, 588 389, 522 389',
+        arcChipPos: 'translate(566px, 331px)',
+        arcDanger: true,
+        showCorrupt: false,
+        showFault: false,
+        kv: {
+          thread: 'Dirty CPU #0',
+          callerSp: '0xffff60063990',
+          activeSp: '0xffff5ffe3990',
+          delta: '-512.2 KiB',
+          vma: '64 MiB (r--p)',
+          mmu: 'Armed to fault',
+          mmuTone: 'danger',
+        },
+      },
+      {
+        badge: 'Step 4 / 4: SIGSEGV (SEGV_ACCERR)',
+        tone: 'danger',
+        insn: 'cd58: stp x8, x3, [sp, #96]  // FAULT 0xffff5ffe39f0',
+        narration:
+          'The very first store through SP writes to 0xffff5ffe39f0 inside the read-only mapping. The MMU raises SIGSEGV (si_code = 2, SEGV_ACCERR), terminating the BEAM with exit code 139.',
+        spY: 389,
+        showArc: true,
+        arcPath: 'M 520 274 C 588 274, 588 389, 522 389',
+        arcChipPos: 'translate(566px, 331px)',
+        arcDanger: true,
+        showCorrupt: false,
+        showFault: true,
+        kv: {
+          thread: 'Dirty CPU #0',
+          callerSp: '0xffff60063990',
+          activeSp: '0xffff5ffe3990',
+          delta: '-512.2 KiB',
+          vma: '64 MiB (r--p)',
+          mmu: 'SIGSEGV (139)',
+          mmuTone: 'danger',
+        },
+      },
+    ],
+
+    trampoline: [
+      {
+        badge: 'Step 1 / 4: Cached Stack Probe',
+        tone: 'neutral',
+        insn: 'dfm_caller_stack_size() -> 328 KiB (< 2 MiB)',
+        narration:
+          'Dirty CPU Thread #0 enters nif_cpu_invoke for a cpu_ctx matmul kernel. A one-time _Thread_local probe reports the caller stack is 328 KiB, below the 2 MiB safety threshold.',
+        trampSpY: 44,
+        trampProbeActive: true,
+        trampBridgeFwd: false,
+        trampAllocated: false,
+        trampWriteActive: false,
+        trampBridgeRet: false,
+      },
+      {
+        badge: 'Step 2 / 4: Trampoline Dispatch',
+        tone: 'safe',
+        insn: 'dfm_trampoline_exec(pool, job_desc)',
+        narration:
+          'Instead of calling dfm_entry on the 328 KiB BEAM stack, the NIF hands the job descriptor to a persistent 4 MiB worker thread in DfmStackTrampolinePool. Dirty CPU #0 parks safely at ~10 KiB used.',
+        trampSpY: 44,
+        trampProbeActive: true,
+        trampBridgeFwd: true,
+        trampAllocated: false,
+        trampWriteActive: false,
+        trampBridgeRet: false,
+      },
+      {
+        badge: 'Step 3 / 4: 512.2 KiB Frame on 4 MiB Stack',
+        tone: 'safe',
+        insn: 'sub sp, sp, #0x80, lsl #12  // 12.5% of 4 MiB',
+        narration:
+          'Inside trampoline slot #0, tiled_matmul_run allocates its 512.2 KiB frame. On a 4,096 KiB stack that consumes only 12.5%, leaving 3,583.8 KiB (~3.5 MiB) of safe writable headroom.',
+        trampSpY: 82,
+        trampProbeActive: true,
+        trampBridgeFwd: true,
+        trampAllocated: true,
+        trampWriteActive: false,
+        trampBridgeRet: false,
+      },
+      {
+        badge: 'Step 4 / 4: Safe Store & Return',
+        tone: 'safe',
+        insn: 'stp x8, x3, [sp, #96] -> return ok (+3.5 MiB margin)',
+        narration:
+          'The kernel completes with zero guard-page vaults, zero stack corruption, and zero BEAM scheduler affinity changes. Results return to Dirty CPU #0 with no ERL_FLAGS required from users.',
+        trampSpY: 82,
+        trampProbeActive: true,
+        trampBridgeFwd: true,
+        trampAllocated: true,
+        trampWriteActive: true,
+        trampBridgeRet: true,
+      },
+    ],
+  };
+
+  function initStackVault(root: Element) {
+    let scenario: ScenarioKey = 'thread2';
+    let step = 0;
+    let timer: number | null = null;
+
+    const badge = root.querySelector<HTMLElement>('[data-sv-badge]');
+    const scenarioBtns = root.querySelectorAll<HTMLButtonElement>('[data-sv-scenario]');
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-sv-play]');
+    const playIcon = root.querySelector<HTMLElement>('[data-sv-play-icon]');
+    const playLabel = root.querySelector<HTMLElement>('[data-sv-play-label]');
+    const stepBtn = root.querySelector<HTMLButtonElement>('[data-sv-step]');
+    const resetBtn = root.querySelector<HTMLButtonElement>('[data-sv-reset]');
+    const dots = root.querySelectorAll<HTMLButtonElement>('[data-sv-dot]');
+
+    const insnEl = root.querySelector<HTMLElement>('[data-sv-insn]');
+    const counterEl = root.querySelector<HTMLElement>('[data-sv-counter]');
+    const narrationEl = root.querySelector<HTMLElement>('[data-sv-narration]');
+
+    const beamView = root.querySelector<SVGGElement>('[data-sv-view="beam"]');
+    const trampView = root.querySelector<SVGGElement>('[data-sv-view="trampoline"]');
+
+    const spGroup = root.querySelector<SVGGElement>('[data-sv-sp]');
+    const spLine = root.querySelector<SVGLineElement>('[data-sv-sp-line]');
+    const spPill = root.querySelector<SVGRectElement>('[data-sv-sp-pill]');
+    const spDot = root.querySelector<SVGCircleElement>('[data-sv-sp-dot]');
+
+    const arcGroup = root.querySelector<SVGGElement>('[data-sv-arc-group]');
+    const arcPath = root.querySelector<SVGPathElement>('[data-sv-arc]');
+    const arcCallout = root.querySelector<SVGGElement>('[data-sv-arc-callout]');
+
+    const blockT2 = root.querySelector<SVGRectElement>('[data-sv-block="t2"]');
+    const blockT1 = root.querySelector<SVGRectElement>('[data-sv-block="t1"]');
+    const blockT0 = root.querySelector<SVGRectElement>('[data-sv-block="t0"]');
+    const guardG2 = root.querySelector<SVGRectElement>('[data-sv-guard="g2"]');
+    const guardG0 = root.querySelector<SVGRectElement>('[data-sv-guard="g0"]');
+    const corruptZone = root.querySelector<SVGGElement>('[data-sv-corrupt]');
+    const faultZone = root.querySelector<SVGGElement>('[data-sv-fault]');
+    const t1Sub = root.querySelector<SVGTextElement>('[data-sv-t1-sub]');
+    const roSub = root.querySelector<SVGTextElement>('[data-sv-ro-sub]');
+    const faultAddr = root.querySelector<SVGTextElement>('[data-sv-fault-addr]');
+
+    const kvMap = {
+      thread: root.querySelector<SVGTextElement>('[data-sv-kv="thread"]'),
+      callerSp: root.querySelector<SVGTextElement>('[data-sv-kv="callerSp"]'),
+      activeSp: root.querySelector<SVGTextElement>('[data-sv-kv="activeSp"]'),
+      delta: root.querySelector<SVGTextElement>('[data-sv-kv="delta"]'),
+      vma: root.querySelector<SVGTextElement>('[data-sv-kv="vma"]'),
+      mmu: root.querySelector<SVGTextElement>('[data-sv-kv="mmu"]'),
+    };
+
+    const trampProbe = root.querySelector<SVGRectElement>('[data-sv-tramp-probe]');
+    const trampBridgeFwd = root.querySelector<SVGPathElement>('[data-sv-bridge-fwd]');
+    const trampBridgeRet = root.querySelector<SVGPathElement>('[data-sv-bridge-ret]');
+    const trampBridgeRetLbl = root.querySelector<SVGTextElement>('[data-sv-bridge-ret-lbl]');
+    const trampFrame = root.querySelector<SVGRectElement>('[data-sv-tramp-frame]');
+    const trampFrameText = root.querySelector<SVGTextElement>('[data-sv-tramp-frame-text]');
+    const trampFrameSub = root.querySelector<SVGTextElement>('[data-sv-tramp-frame-sub]');
+    const trampSp = root.querySelector<SVGGElement>('[data-sv-tramp-sp]');
+    const trampHeadroom = root.querySelector<SVGRectElement>('[data-sv-headroom]');
+    const trampWrite = root.querySelector<SVGTextElement>('[data-sv-tramp-write]');
+
+    function stopTimer() {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+      if (playIcon) playIcon.innerHTML = '&#9654;';
+      if (playLabel) playLabel.textContent = step === 3 ? 'Replay Animation' : 'Play Animation';
+    }
+
+    function render() {
+      const steps = SCENARIOS[scenario];
+      const s = steps[step];
+
+      if (badge) {
+        badge.textContent = s.badge;
+        badge.dataset.tone = s.tone;
+      }
+      if (insnEl) insnEl.textContent = s.insn;
+      if (counterEl) counterEl.textContent = `Step ${step + 1} of ${steps.length}`;
+      if (narrationEl) narrationEl.textContent = s.narration;
+
+      dots.forEach((d, idx) => {
+        d.dataset.active = idx === step ? 'true' : 'false';
+      });
+
+      scenarioBtns.forEach((btn) => {
+        btn.setAttribute('aria-selected', btn.dataset.svScenario === scenario ? 'true' : 'false');
+      });
+
+      const isTramp = scenario === 'trampoline';
+      beamView?.classList.toggle('sv-view-hidden', isTramp);
+      trampView?.classList.toggle('sv-view-hidden', !isTramp);
+
+      if (!isTramp) {
+        // Highlight caller & victim blocks
+        blockT2?.classList.toggle('is-caller', scenario === 'thread2');
+        blockT0?.classList.toggle('is-caller', scenario === 'thread0');
+        blockT1?.classList.toggle('is-victim', scenario === 'thread2' && step >= 2);
+        guardG2?.classList.toggle('is-vaulted', scenario === 'thread2' && step >= 1);
+        guardG0?.classList.toggle('is-vaulted', scenario === 'thread0' && step >= 1);
+
+        if (spGroup && typeof s.spY === 'number') {
+          spGroup.style.transform = `translateY(${s.spY}px)`;
+        }
+
+        const spWarn = s.tone === 'warn';
+        const spDanger = s.tone === 'danger';
+        spLine?.classList.toggle('is-warn', spWarn);
+        spLine?.classList.toggle('is-danger', spDanger);
+        spPill?.classList.toggle('is-warn', spWarn);
+        spPill?.classList.toggle('is-danger', spDanger);
+        spDot?.classList.toggle('is-warn', spWarn);
+        spDot?.classList.toggle('is-danger', spDanger);
+
+        if (arcPath && s.arcPath) {
+          arcPath.setAttribute('d', s.arcPath);
+          arcPath.classList.toggle('is-danger', Boolean(s.arcDanger));
+          arcPath.setAttribute(
+            'marker-end',
+            s.arcDanger ? 'url(#sv-arrow-danger)' : 'url(#sv-arrow-warn)'
+          );
+        }
+        if (arcCallout && s.arcChipPos) {
+          arcCallout.style.transform = s.arcChipPos;
+        }
+        arcGroup?.classList.toggle('is-visible', Boolean(s.showArc));
+
+        corruptZone?.classList.toggle('is-visible', Boolean(s.showCorrupt));
+        faultZone?.classList.toggle('is-visible', Boolean(s.showFault));
+        t1Sub?.classList.toggle('is-hidden', Boolean(s.showCorrupt));
+        roSub?.classList.toggle('is-hidden', Boolean(s.showFault));
+        faultAddr?.classList.toggle('is-hot', scenario === 'thread0' && step >= 1);
+
+        if (s.kv) {
+          if (kvMap.thread) kvMap.thread.textContent = s.kv.thread;
+          if (kvMap.callerSp) kvMap.callerSp.textContent = s.kv.callerSp;
+          if (kvMap.activeSp) kvMap.activeSp.textContent = s.kv.activeSp;
+          if (kvMap.delta) kvMap.delta.textContent = s.kv.delta;
+          if (kvMap.vma) kvMap.vma.textContent = s.kv.vma;
+          if (kvMap.mmu) {
+            kvMap.mmu.textContent = s.kv.mmu;
+            kvMap.mmu.classList.remove('sv-text-warn', 'sv-text-danger', 'sv-text-safe');
+            if (s.kv.mmuTone === 'warn') kvMap.mmu.classList.add('sv-text-warn');
+            if (s.kv.mmuTone === 'danger') kvMap.mmu.classList.add('sv-text-danger');
+            if (s.kv.mmuTone === 'safe') kvMap.mmu.classList.add('sv-text-safe');
+          }
+        }
+      } else {
+        if (trampSp && typeof s.trampSpY === 'number') {
+          trampSp.style.transform = `translateY(${s.trampSpY}px)`;
+        }
+        trampProbe?.classList.toggle('is-active', Boolean(s.trampProbeActive));
+        trampBridgeFwd?.classList.toggle('is-active', Boolean(s.trampBridgeFwd));
+        const fwdLabel = root.querySelector<SVGTextElement>('[data-sv-bridge-fwd-lbl]');
+        fwdLabel?.classList.toggle('is-active', Boolean(s.trampBridgeFwd));
+        trampBridgeRet?.classList.toggle('is-active', Boolean(s.trampBridgeRet));
+        trampBridgeRetLbl?.classList.toggle('is-active', Boolean(s.trampBridgeRet));
+        trampFrame?.classList.toggle('is-allocated', Boolean(s.trampAllocated));
+        trampFrameText?.classList.toggle('is-allocated', Boolean(s.trampAllocated));
+        trampFrameSub?.classList.toggle('is-allocated', Boolean(s.trampAllocated));
+        trampHeadroom?.classList.toggle('is-active', Boolean(s.trampAllocated));
+        trampWrite?.classList.toggle('is-active', Boolean(s.trampWriteActive));
+      }
+
+      if (timer === null && playLabel) {
+        playLabel.textContent = step === 3 ? 'Replay Animation' : 'Play Animation';
+      }
+    }
+
+    function startPlay() {
+      if (timer !== null) {
+        stopTimer();
+        return;
+      }
+      if (step >= 3) {
+        step = 0;
+        render();
+      }
+      if (playIcon) playIcon.textContent = '||';
+      if (playLabel) playLabel.textContent = 'Pause';
+
+      timer = window.setInterval(() => {
+        if (step < 3) {
+          step += 1;
+          render();
+          if (step === 3) {
+            stopTimer();
+          }
+        } else {
+          stopTimer();
+        }
+      }, 1500);
+    }
+
+    scenarioBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.svScenario as ScenarioKey | undefined;
+        if (!next || next === scenario) return;
+        stopTimer();
+        scenario = next;
+        step = 0;
+        render();
+      });
+    });
+
+    playBtn?.addEventListener('click', startPlay);
+
+    stepBtn?.addEventListener('click', () => {
+      stopTimer();
+      step = (step + 1) % SCENARIOS[scenario].length;
+      render();
+    });
+
+    resetBtn?.addEventListener('click', () => {
+      stopTimer();
+      step = 0;
+      render();
+    });
+
+    dots.forEach((dot) => {
+      dot.addEventListener('click', () => {
+        const idx = Number(dot.dataset.svDot);
+        if (Number.isNaN(idx)) return;
+        stopTimer();
+        step = idx;
+        render();
+      });
+    });
+
+    render();
+  }
+
+  document.querySelectorAll('[data-viz="stack-vault"]').forEach(initStackVault);
+</script>

@@ -1,0 +1,128 @@
+---
+title: "The Quick Mojo Stack Frame Jumps Over the Lazy Guard Page"
+description: "Tracing an intermittent ARM64 SIGSEGV in DarkFlameMaster to an unprobed 512 KiB stack frame in Mojo's tiled_matmul_run that skipped clean past Erlang's 64 KiB guard gap, silently corrupting neighbor Dirty CPU stacks on 3 of 4 threads."
+date: 2026-12-20
+tags: ["elixir", "beam", "mojo", "arm64", "debugging"]
+---
+
+import StackVaultVisualizer from '../../components/diagrams/mojo-stack-frame/StackVaultVisualizer.astro';
+import PlatformStackChart from '../../components/diagrams/mojo-stack-frame/PlatformStackChart.astro';
+
+For a few days, ARM64 Linux CI on [DarkFlameMaster](https://github.com/haruno-haru/dark_flame_master) had the worst kind of failure mode: an intermittent `SIGSEGV` (`exit code 139`) on `ubuntu-24.04-arm`, while macOS `arm64`, Linux `x86_64`, and full AddressSanitizer runs on ARM64 Linux all came back green.
+
+Every obvious suspect turned up clean. My C NIF never calls `dlclose` (every shared object is loaded with `RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE`). `LD_DEBUG=libs` confirmed all seven Mojo 1.3.0 runtime shared libraries loaded once via `DT_SONAME`. Erlang/OTP 28.5.0.10 already included the ARM64 JIT `emit_is_ge_lt` fix from 28.5.0.9. Cold caches crashed just as readily as warm caches.
+
+The only way forward was to catch a real core dump inside the exact CI image and look at the faulting instruction directly.
+
+## Catching the Crash in GDB
+
+I booted the exact CI container image (`hexpm/elixir:1.20.5-erlang-28.5.0.10-ubuntu-noble-20261120.1`, `linux/arm64`, `erts-16.4.0.9`, Mojo `1.3.0`, MAX `26.8.0`) with core dumps enabled and ran a targeted concurrent CPU workload: 16 Elixir tasks running 50 iterations of `Nx.dot({64, 64}, {64, 64})` and `Nx.Random.multivariate_normal` under `ERL_FLAGS="+S 4:4"`.
+
+It crashed on 3 out of 10 runs with `exit code 139`. Opening the core dump in GDB pointed straight at the prologue of `linalg::matmul::cpu::impl::tiled_matmul_run` inside the compiled Mojo kernel:
+
+```asm
+cc84: stp x29, x30, [sp, #-96]!
+cc9c: sub sp, sp, #0x80, lsl #12    // -524,288 B (-512 KiB) unprobed
+cca0: sub sp, sp, #0x70             // total frame = 524,496 B (512.2 KiB)
+cd58: stp x8, x3, [sp, #96]         // FAULTING PC (0xffff590ecd58)
+```
+
+The signal was `SIGSEGV` with `si_code = 2` (`SEGV_ACCERR`, permission error on a mapped address) at `si_addr = 0xffff5ffe39f0`.
+
+Look at instruction `cc9c`. In one unprobed subtraction, Mojo drops the stack pointer by `512 KiB` (`524,496` bytes total once `cc84` and `cca0` are included). Now compare that against the actual pthread stack sizes Erlang/OTP 28.5.0.10 allocates on Linux `aarch64`, measured via `pthread_getattr_np`:
+
+| BEAM Scheduler Thread | Flag Default | Stack Size | Guard Region |
+| --- | --- | --- | --- |
+| Linux `aarch64` normal scheduler | `+sss 128` | `1,032 KiB` (`1,056,768 B`) | `4 KiB` guard + `64 KiB` gap |
+| Linux `aarch64` Dirty CPU / Dirty IO | `+sssdcpu 40` | **`328 KiB` (`335,872 B`)** | `4 KiB` guard (`64 KiB` inter-stack gap) |
+| macOS `arm64` Dirty CPU | `+sssdcpu 40` | `364 KiB` (`372,736 B`) | OS guard page |
+
+A `512.2 KiB` stack frame was executing on a `328 KiB` Dirty CPU scheduler stack.
+
+## Why 3 of 4 Threads Silently Corrupted Memory Instead of Crashing
+
+Usually, blowing past the bottom of a thread stack hits the `PROT_NONE` guard page and kills the process immediately. That makes stack overflows easy to spot on the very first run.
+
+This one was far nastier because `sub sp, sp, #0x80, lsl #12` never touches the intervening pages. Between adjacent Dirty CPU scheduler threads on Linux `aarch64`, Erlang's stacks sit at a `392 KiB` stride (`328 KiB` writable stack plus a `64 KiB` unwritable gap). A `512.2 KiB` unprobed jump clears both its own stack and its `64 KiB` guard region in a single instruction, overshooting the guard by `120.2 KiB`:
+
+```text
+LWP 18805 (Dirty CPU #1): sp = 0xffff600c59d0
+  sp - 512 KiB = 0xffff600459d0  -> lands inside LWP 18806's live writable stack!
+
+LWP 18806 (Dirty CPU #2): stack 0xffff60014000..0xffff60066000 (328 KiB)
+  caller sp  = 0xffff60063990
+  guard gap  = 0xffff60004000..0xffff60014000 (64 KiB, PROT_NONE)
+  below gap  = 0xffff5c008000..0xffff60000000 (64 MiB, READONLY)
+  new sp     = 0xffff5ffe3990  -> [sp, #96] = 0xffff5ffe39f0 -> SEGV_ACCERR!
+```
+
+That geometry explained every single mystery at once:
+
+- **On 3 of 4 Dirty CPU threads**, `sp - 512.2 KiB` landed squarely inside the adjacent Dirty CPU (or Dirty IO) scheduler's `rw-p` stack. If the neighbor thread was idle, the kernel finished and returned `0` with no sign anything had happened. If the neighbor was active, its stack frame was silently overwritten.
+- **Only on the lowest-addressed Dirty CPU thread**, sitting directly above a `64 MiB` read-only mapping, did the first store at `[sp, #96]` trip `SEGV_ACCERR` immediately.
+- **Prior AddressSanitizer runs missed it** because ASan alters virtual memory layout and only instruments the C NIF, not the JIT/AOT compiled Mojo `.so` kernels.
+
+Step through all three scenarios in the memory map below to see how the exact same instruction either silently corrupts a neighbor thread, triggers `SEGV_ACCERR`, or runs cleanly inside the `4 MiB` trampoline pool.
+
+<StackVaultVisualizer />
+
+## Auditing Every Target and Every Compiled Kernel
+
+Once I knew what to look for, I disassembled Mojo 1.3.0 `linalg.matmul` and `linalg.bmm.batched_matmul` across every CPU target I support, and scanned all `165` compiled `libdfm_*.so` kernels produced by the test suite on Linux `aarch64`.
+
+Two things stood out immediately:
+
+1. **Linux `x86_64` AVX-512 had the exact same latent crash.** Both `skylake-avx512` and `znver4` emitted `512 KiB` (`0x80040` / `0x80140`) stack frames in `tiled_matmul_run`. Standard `ubuntu-24.04` x86_64 CI runners stayed green only because AVX2 targets (`generic`, `haswell`) used `256 KiB`, leaving roughly `72 KiB` of headroom inside Erlang's `328 KiB` stack.
+2. **macOS `arm64` never came close.** `f32` matmul routed through Apple AMX (`<= 4 KiB` stack frame), and `f64`/`bf16`/`f16` capped at `64 KiB` (`0x10000`), leaving `300 KiB` of margin inside macOS's `364 KiB` Dirty CPU stack.
+
+<PlatformStackChart />
+
+Across all `165` compiled kernels on Linux `aarch64`, exactly `9` kernels had stack frames larger than `16 KiB`. Every single one of those `9` was `tiled_matmul_run` at `512 KiB`, and every single one corresponded cleanly to `cpu_ctx_addr != 0` in `nif_cpu_invoke`. The largest non-`linalg` kernel in DarkFlameMaster (`_dfm_cpu_quant_matmul`) used only `16 KiB` (`16,384` bytes).
+
+Before touching any C code, I ran an A/B check on the 10-run concurrent ARM64 Docker reproducer:
+
+- Default Dirty CPU stack (`328 KiB`): **3/10 crashed** with `SIGSEGV` (`exit code 139`).
+- Enlarged Dirty CPU stack (`ERL_FLAGS="+S 4:4 +sssdcpu 1024"`, `8 MiB`): **10/10 passed** (`0` crashes).
+
+## The Permanent Fix: An Orthogonal 4 MiB C NIF Trampoline Pool
+
+Telling every Elixir user on ARM64 Linux or AVX-512 Linux to remember `ERL_FLAGS="+sssdcpu 1024"` in production is not a real fix. A NIF library has to stay safe under Erlang/OTP's default runtime flags.
+
+Instead, I built a transparent large-stack trampoline directly into `c_src/dfm_nif.c`:
+
+```c
+static size_t dfm_caller_stack_size(void) {
+  static _Thread_local size_t cached = (size_t)-1;
+  if (cached != (size_t)-1) return cached;
+
+  size_t sz = 0;
+#if defined(__linux__)
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+    if (pthread_attr_getstacksize(&attr, &sz) != 0) sz = 0;
+    pthread_attr_destroy(&attr);
+  }
+#elif defined(__APPLE__)
+  sz = pthread_get_stacksize_np(pthread_self());
+#endif
+  cached = sz;
+  return sz;
+}
+```
+
+Four design constraints shaped the pool (`DfmStackTrampolinePool`):
+
+1. **Zero overhead on normal kernels.** `nif_cpu_invoke` checks `dfm_caller_stack_size() < 2 MiB` only when running a kernel with `cpu_ctx_addr != 0` (all `linalg.matmul`, `linalg.bmm`, fused matmul, and im2col convolutions) or a raw custom Mojo entrypoint. Every other CPU kernel (`<= 16 KiB` stack frame) executes directly on the BEAM Dirty CPU thread without even reading thread-local storage.
+2. **Orthogonal to the internal parallel worker pool.** DarkFlameMaster already has a persistent `DfmCpuPool` for parallel range ops. Keeping `DfmStackTrampolinePool` completely separate from `DfmCpuPool`'s `busy_lock` guarantees that multi-op graphs combining `linalg.matmul` with parallel elementwise or quantized kernels keep full multi-core parallelism without deadlocking or serializing.
+3. **Bounded persistent slots plus safe fallback.** The pool lazily spawns up to `16` persistent joinable `4 MiB` worker pthreads (each page-aligned and clamped to `max(PTHREAD_STACK_MIN, sysconf(_SC_THREAD_STACK_MIN))`). If all `16` slots are busy, or if the NIF is unpinned, post-fork, or shutting down, it falls back cleanly to a joinable one-shot `4 MiB` `pthread_create`. If thread creation fails under extreme memory pressure, the NIF returns `{:error, "failed to create large-stack CPU worker thread"}` rather than risking a silent stack overflow.
+4. **Clean affinity and shutdown discipline.** Linux CPU affinity (`pthread_setaffinity_np`) is applied and restored inside the trampoline thread rather than mutating the BEAM Dirty CPU scheduler's affinity mask. Process teardown registers `atexit` via `pthread_once` after an atomic `owner_pid` CAS (preventing fork-lock inversion) and drains all started slots under bounded join and `busy_mask` budgets. I also set explicit `2 MiB` stacks on `DfmCpuPool` and GPU worker threads so musl targets like Alpine Linux (whose default pthread stack is only `128 KiB`) are equally protected.
+
+## Verification
+
+I deliberately left `.github/workflows/ci.yml` on Erlang/OTP's default `328 KiB` Dirty CPU stack (no `+sssdcpu` override) so CI continues to test the exact defaults Elixir users run in production.
+
+- **Native ARM64 Linux Docker (default `328 KiB` Dirty CPU stack):** `10/10` passes (`0` crashes) on the exact concurrent `Nx.dot` + `Nx.Random.multivariate_normal` reproducer that previously crashed `3/10` times, plus `35/35` passing CPU tests on the failing CI partition seed.
+- **Sanitizer white-box stress (Clang on macOS, GCC on ARM64 Linux):** ASan, UBSan, LSan, and TSan all passed with `0` errors, `0` leaks, and `0` data races under 24 concurrent callers saturating all 16 persistent slots plus 8 overflow threads, raw `768 KiB` stack frames, and explicit Linux caller-affinity invariance assertions.
+- **Precompile binary compatibility:** Verified on Ubuntu 20.04 Focal with `GLIBC_2.17` symbol ceiling only and `0x10000` (`64 KiB`) ELF `PT_LOAD` alignment for both 4 KiB and 16 KiB ARM64 Linux kernels.
+
+Whenever you embed native numeric code inside the BEAM, Erlang's compact `328 KiB` Dirty CPU scheduler stack is a sharp edge. Guard pages only protect you from overflows smaller than the guard itself. Once a compiler prologue subtracts half a megabyte in one instruction, the guard page stops being a wall and becomes a hurdle.

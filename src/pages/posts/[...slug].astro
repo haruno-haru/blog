@@ -1,0 +1,106 @@
+---
+import { getCollection, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { estimateReadingTime, formatHumanDate, formatIsoDate } from '../../utils/posts';
+
+export async function getStaticPaths() {
+  const posts = await getCollection('posts', ({ data }) => !data.draft);
+  return posts.map((post) => ({
+    params: { slug: post.id },
+    props: { post },
+  }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+const readingTime = estimateReadingTime(post.body);
+---
+
+<BaseLayout
+  title={`${post.data.title} | Haruno Haru`}
+  description={post.data.description}
+  canonicalPath={`/posts/${post.id}/`}
+  ogType="article"
+  publishedTime={post.data.date.toISOString()}
+>
+  <article>
+    <header class="article-header">
+      <a href="/" class="back-link">&lt;- Writing</a>
+
+      <div class="post-meta">
+        <time datetime={formatIsoDate(post.data.date)}>
+          {formatHumanDate(post.data.date)}
+        </time>
+        <span class="post-meta-sep" aria-hidden="true">/</span>
+        <span>{readingTime}</span>
+      </div>
+
+      <h1 class="article-title">{post.data.title}</h1>
+      <p class="article-lead">{post.data.description}</p>
+
+      {
+        post.data.tags.length > 0 && (
+          <div class="tag-row">
+            {post.data.tags.map((tag) => (
+              <span class="tag-pill">{tag}</span>
+            ))}
+          </div>
+        )
+      }
+    </header>
+
+    <div class="article-body">
+      <Content />
+    </div>
+
+    <footer class="article-footer">
+      <a href="/">&lt;- Back to all writing</a>
+    </footer>
+  </article>
+
+  <script is:inline>
+    (function () {
+      var blocks = document.querySelectorAll('.article-body pre.astro-code');
+      blocks.forEach(function (pre) {
+        if (pre.parentElement && pre.parentElement.classList.contains('code-block-wrap')) return;
+        var lang = pre.getAttribute('data-language') || 'text';
+        var wrap = document.createElement('div');
+        wrap.className = 'code-block-wrap';
+
+        var header = document.createElement('div');
+        header.className = 'code-block-header';
+
+        var tag = document.createElement('span');
+        tag.className = 'code-lang-tag';
+        tag.textContent = lang;
+
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'code-copy-btn';
+        btn.textContent = 'Copy';
+        btn.setAttribute('aria-label', 'Copy code snippet');
+
+        btn.addEventListener('click', function () {
+          var code = pre.querySelector('code');
+          var text = code ? code.innerText : pre.innerText;
+          if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = 'Copied';
+            btn.dataset.copied = 'true';
+            window.setTimeout(function () {
+              btn.textContent = 'Copy';
+              btn.dataset.copied = 'false';
+            }, 1600);
+          });
+        });
+
+        header.appendChild(tag);
+        header.appendChild(btn);
+
+        pre.parentNode.insertBefore(wrap, pre);
+        wrap.appendChild(header);
+        wrap.appendChild(pre);
+      });
+    })();
+  </script>
+</BaseLayout>
