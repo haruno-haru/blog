@@ -1,0 +1,361 @@
+---
+// Interactive 3-mode comparison for Metal 4 validation modes on macOS 27.3.1 (Apple10 & Apple11).
+// Full-width horizontal rows prevent long C++/ObjC symbols from overflowing narrow columns.
+---
+
+<figure class="breakout viz-card vm-root" data-viz="val-trace">
+  <div class="viz-header vm-header">
+    <div class="vm-header-text">
+      <span class="viz-kicker">Interactive Validation Matrix (macOS 27.3.1 / 26C91)</span>
+      <h3 class="viz-title">Same Code, Three Metal Runtime Modes</h3>
+    </div>
+    <span class="vm-chip" data-vm-chip>Default Runtime</span>
+  </div>
+
+  <div class="vm-body">
+    <div class="vm-tabs" role="tablist" aria-label="Metal runtime modes">
+      <button type="button" class="vm-tab" role="tab" aria-selected="false" data-vm-mode="normal">
+        Default Runtime
+      </button>
+      <button type="button" class="vm-tab" role="tab" aria-selected="false" data-vm-mode="debug">
+        MTL_DEBUG_LAYER=1
+      </button>
+      <button type="button" class="vm-tab" role="tab" aria-selected="true" data-vm-mode="shader">
+        MTL_SHADER_VALIDATION=1
+      </button>
+    </div>
+
+    <div class="vm-rows">
+      <div class="vm-row" data-vm-row="ba">
+        <div class="vm-row-left">
+          <span class="vm-row-kicker">Pipeline Cache</span>
+          <span class="vm-row-sym">Load normal MTLBinaryArchive</span>
+        </div>
+        <div class="vm-row-mid">
+          <p class="vm-row-desc" data-vm-desc="ba"></p>
+          <span class="vm-row-detail" data-vm-detail="ba"></span>
+        </div>
+        <div class="vm-row-right">
+          <span class="vm-status" data-vm-status="ba">SIGSEGV (139)</span>
+        </div>
+      </div>
+
+      <div class="vm-row" data-vm-row="mpp">
+        <div class="vm-row-left">
+          <span class="vm-row-kicker">Metal 4 NAX</span>
+          <span class="vm-row-sym">mpp::tensor_ops::matmul2d</span>
+        </div>
+        <div class="vm-row-mid">
+          <p class="vm-row-desc" data-vm-desc="mpp"></p>
+          <span class="vm-row-detail" data-vm-detail="mpp"></span>
+        </div>
+        <div class="vm-row-right">
+          <span class="vm-status" data-vm-status="mpp">FAIL (2)</span>
+        </div>
+      </div>
+
+      <div class="vm-row" data-vm-row="nonnax">
+        <div class="vm-row-left">
+          <span class="vm-row-kicker">Standard Compute</span>
+          <span class="vm-row-sym">Regular MSL 4.0 kernels</span>
+        </div>
+        <div class="vm-row-mid">
+          <p class="vm-row-desc" data-vm-desc="nonnax"></p>
+          <span class="vm-row-detail" data-vm-detail="nonnax"></span>
+        </div>
+        <div class="vm-row-right">
+          <span class="vm-status" data-vm-status="nonnax">PASS (0)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="vm-summary" data-vm-summary data-tone="danger"></div>
+  </div>
+</figure>
+
+<style>
+  .vm-root *,
+  .vm-root *::before,
+  .vm-root *::after {
+    box-sizing: border-box;
+  }
+  .vm-header {
+    align-items: center;
+  }
+  .vm-header-text {
+    min-width: 0;
+  }
+  .vm-header-text .viz-title {
+    margin: 0.15rem 0 0;
+  }
+  .vm-body {
+    padding: 1.15rem 1.35rem 1.25rem;
+  }
+  .vm-chip {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    padding: 0.26rem 0.68rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .vm-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+  }
+  .vm-tab {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    padding: 0.36rem 0.76rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .vm-tab:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .vm-tab[aria-selected="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .vm-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+  }
+  .vm-row {
+    display: grid;
+    grid-template-columns: minmax(210px, 240px) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.9rem 1.15rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    transition: border-color 150ms ease, background 150ms ease;
+  }
+  @media (max-width: 720px) {
+    .vm-row {
+      grid-template-columns: 1fr;
+      gap: 0.5rem;
+    }
+    .vm-row-right {
+      justify-self: start;
+    }
+  }
+  .vm-row[data-tone="safe"] {
+    border-color: var(--safe-border);
+    background: var(--safe-soft);
+  }
+  .vm-row[data-tone="danger"] {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+  }
+  .vm-row-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    min-width: 0;
+  }
+  .vm-row-kicker {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .vm-row-sym {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .vm-row-mid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.24rem;
+    min-width: 0;
+  }
+  .vm-row-desc {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: var(--text);
+  }
+  .vm-row-detail {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .vm-row-right {
+    justify-self: end;
+    flex-shrink: 0;
+  }
+  .vm-status {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.73rem;
+    font-weight: 700;
+    padding: 0.22rem 0.58rem;
+    border-radius: 5px;
+    background: var(--bg-elevated);
+    white-space: nowrap;
+  }
+  .vm-row[data-tone="safe"] .vm-status {
+    border: 1px solid var(--safe-border);
+    color: var(--safe);
+  }
+  .vm-row[data-tone="danger"] .vm-status {
+    border: 1px solid var(--danger-border);
+    color: var(--danger);
+  }
+  .vm-summary {
+    font-size: 0.87rem;
+    line-height: 1.5;
+    padding: 0.72rem 0.9rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+  }
+  .vm-summary[data-tone="safe"] {
+    border-color: var(--safe-border);
+    background: var(--safe-soft);
+    color: var(--text);
+  }
+  .vm-summary[data-tone="danger"] {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--text);
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    var root = document.querySelector('[data-viz="val-trace"]');
+    if (!root) return;
+
+    var MODES = {
+      normal: {
+        chip: 'Default Runtime',
+        tone: 'safe',
+        items: {
+          ba: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'Deserializes cached compute pipelines cleanly.',
+            detail: 'AGXG18GFamilyBinaryArchive -> err=(null)'
+          },
+          mpp: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'Compiles and runs cleanly on both Apple10 (M5 Max) and Apple11 (M6).',
+            detail: 'PSO OK: maxTG=1024'
+          },
+          nonnax: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'All standard MSL 4.0 compute kernels compile and execute at full speed.',
+            detail: '0 validation overhead'
+          }
+        },
+        summary: 'Default runtime passes all three paths cleanly on Apple10 and Apple11.'
+      },
+      debug: {
+        chip: 'MTL_DEBUG_LAYER=1',
+        tone: 'safe',
+        items: {
+          ba: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'Wraps and loads normal .metallib.bin archives without crashing.',
+            detail: 'MTLDebugBinaryArchive -> AGXBinaryArchive'
+          },
+          mpp: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'Validates Metal 4 residency sets, argument tables, and NAX dispatches.',
+            detail: 'PSO OK: maxTG=1024'
+          },
+          nonnax: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'Full API validation across encoders, heaps, and barriers.',
+            detail: 'Metal API Validation Enabled'
+          }
+        },
+        summary: 'MTL_DEBUG_LAYER=1 is safe for NAX pipelines and existing on-disk binary archives.'
+      },
+      shader: {
+        chip: 'MTL_SHADER_VALIDATION=1',
+        tone: 'danger',
+        items: {
+          ba: {
+            tone: 'danger',
+            status: 'SIGSEGV (139)',
+            desc: 'Null-pointer dereference at 0x0 inside MetalTools during archive load.',
+            detail: 'MTLMetalScriptBuilder::initFromScript(NULL)+0'
+          },
+          mpp: {
+            tone: 'danger',
+            status: 'FAIL (2)',
+            desc: 'AGX device compiler rejects valid constexpr matmul2d descriptors (10x).',
+            detail: 'AGXMetal Code=3: expression could not be resolved to a constant'
+          },
+          nonnax: {
+            tone: 'safe',
+            status: 'PASS (0)',
+            desc: 'GPU bounds validation works once archive cache keys are isolated.',
+            detail: 'Metal GPU Validation Enabled'
+          }
+        },
+        summary: 'To use MTL_SHADER_VALIDATION=1 on macOS 27.3.1, partition binary archive cache keys by validation mode and load only non-NAX kernels.'
+      }
+    };
+
+    var tabs = root.querySelectorAll('[data-vm-mode]');
+
+    function render(mode) {
+      var m = MODES[mode];
+      root.querySelector('[data-vm-chip]').textContent = m.chip;
+      tabs.forEach(function (t) {
+        t.setAttribute('aria-selected', t.getAttribute('data-vm-mode') === mode ? 'true' : 'false');
+      });
+      Object.keys(m.items).forEach(function (k) {
+        var it = m.items[k];
+        root.querySelector('[data-vm-row="' + k + '"]').setAttribute('data-tone', it.tone);
+        root.querySelector('[data-vm-status="' + k + '"]').textContent = it.status;
+        root.querySelector('[data-vm-desc="' + k + '"]').textContent = it.desc;
+        root.querySelector('[data-vm-detail="' + k + '"]').textContent = it.detail;
+      });
+      var sum = root.querySelector('[data-vm-summary]');
+      sum.textContent = m.summary;
+      sum.setAttribute('data-tone', m.tone);
+    }
+
+    tabs.forEach(function (t) {
+      t.addEventListener('click', function () {
+        render(t.getAttribute('data-vm-mode'));
+      });
+    });
+
+    render('shader');
+  })();
+</script>

@@ -1,0 +1,157 @@
+---
+title: "Who Validates the Metal GPU Validator?"
+description: "Turning on MTL_SHADER_VALIDATION=1 on macOS 27.3.1 first segfaults at 0x0 loading a normal MTLBinaryArchive, and once you bypass the cache, refuses to compile Apple's own 18-line mpp::tensor_ops::matmul2d shader."
+date: 2026-12-27
+tags: ["metal", "macos", "apple-silicon", "gpu", "debugging"]
+draft: false
+---
+
+import ValidatorCrashTrace from '../../components/diagrams/metal4-bugs/ValidatorCrashTrace.astro';
+
+When you write custom GPU compute kernels in [DarkFlameMaster](https://github.com/haruno-haru/dark_flame_master), the fastest way to catch silent out-of-bounds buffer reads on Apple Silicon is Metal's built-in GPU sanitizer: `MTL_SHADER_VALIDATION=1`.
+
+On macOS `27.3.1` (`26C91`, Xcode `27.2`), flipping `MTL_SHADER_VALIDATION=1` on a working Metal 4 runtime broke twice before a single compute thread ever launched. First, `MetalTools.framework` dereferenced `NULL` loading an ordinary `MTLBinaryArchive`. Once I bypassed the cache, the AGX compiler rejected Apple's own 18-line `mpp::tensor_ops::matmul2d` shader.
+
+## Crash 1: Loading a Normal `MTLBinaryArchive` Segfaults at `0x0`
+
+Any non-trivial Metal runtime caches compiled pipelines on disk with `MTLBinaryArchive` so repeat launches skip shader compilation. If a developer turns on `MTL_SHADER_VALIDATION=1` against an existing cache directory, `newBinaryArchiveWithDescriptor:error:` should either ignore incompatible entries and recompile or return an `NSError`.
+
+Instead, it dies with `SIGSEGV` (`exit 139`).
+
+Here is the full 26-line standalone reproducer:
+
+```objc
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        NSError *err = nil;
+        NSURL *url = [NSURL fileURLWithPath:@"/tmp/repro_ba.metallib.bin"];
+        if (argc > 1 && strcmp(argv[1], "write") == 0) {
+            NSString *src = @"#include <metal_stdlib>\nusing namespace metal;\n"
+                             "kernel void k(device float *a [[buffer(0)]], uint i [[thread_position_in_grid]]) { a[i] += 1.0f; }\n";
+            id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+            MTLComputePipelineDescriptor *cpd = [MTLComputePipelineDescriptor new];
+            cpd.computeFunction = [lib newFunctionWithName:@"k"];
+            id<MTLBinaryArchive> ba = [dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
+            BOOL ok = [ba addComputePipelineFunctionsWithDescriptor:cpd error:&err];
+            BOOL saved = [ba serializeToURL:url error:&err];
+            NSLog(@"write ok=%d saved=%d err=%@", ok, saved, err);
+            return (ok && saved) ? 0 : 1;
+        } else {
+            MTLBinaryArchiveDescriptor *bad = [MTLBinaryArchiveDescriptor new];
+            bad.url = url;
+            id<MTLBinaryArchive> ba = [dev newBinaryArchiveWithDescriptor:bad error:&err];
+            NSLog(@"load ba=%@ err=%@", ba, err);
+            return ba ? 0 : 2;
+        }
+    }
+}
+```
+
+Write the archive once normally, then load the exact same file under all three runtime modes:
+
+```bash
+clang -fobjc-arc -framework Foundation -framework Metal repro_ba.m -o repro_ba
+./repro_ba write
+./repro_ba read;                       echo "normal exit=$?"
+MTL_DEBUG_LAYER=1 ./repro_ba read;     echo "debug exit=$?"
+MTL_SHADER_VALIDATION=1 ./repro_ba read; echo "shader_val exit=$?"
+```
+
+```text
+=== write (normal) ===
+write ok=1 saved=1 err=(null)
+
+=== load (normal) ===
+load ba=<AGXG18GFamilyBinaryArchive: 0x1044fb860> err=(null)
+normal exit=0
+
+=== load (MTL_DEBUG_LAYER=1) ===
+Metal API Validation Enabled
+load ba=<MTLDebugBinaryArchive: 0x7863024570> -> <AGXG18GFamilyBinaryArchive: 0x100d223b0> err=(null)
+debug exit=0
+
+=== load (MTL_SHADER_VALIDATION=1) ===
+Metal GPU Validation Enabled
+shader_val exit=139
+```
+
+The macOS crash report (`repro_ba-*.ips`) catches the exact NULL dereference on instruction `+0`:
+
+```text
+Exception Type:    EXC_BAD_ACCESS (SIGSEGV)
+Exception Subtype: KERN_INVALID_ADDRESS at 0x0000000000000000
+Termination:       Segmentation fault: 11
+
+  #0 Metal:      MTLMetalScriptBuilder::initFromScript(NSObject<OS_dispatch_data>*)+0
+  #1 Metal:      -[_MTLBinaryArchive getScriptsWithAIRNTObject:]+184
+  #2 Metal:      __75-[_MTLBinaryArchive loadAirntBlocksForSlice:sliceOffset:skipAIRValidation:]_block_invoke.327+152
+  #8 Metal:      -[_MTLBinaryArchive initWithOptions:device:url:error:]+916
+  #9 MetalTools: -[MTLGPUDebugDevice newBinaryArchiveWithDescriptor:error:]+48
+```
+
+`MTL_DEBUG_LAYER=1` wraps the archive in `MTLDebugBinaryArchive` and loads it cleanly. Under `MTL_SHADER_VALIDATION=1`, `MTLGPUDebugDevice` asks `_MTLBinaryArchive` for validation scripts that were never embedded in the normal archive, receives a `NULL` pointer, and jumps straight into `MTLMetalScriptBuilder::initFromScript` without a null check.
+
+## Crash 2: `MTL_SHADER_VALIDATION=1` Rejects Valid `mpp::tensor_ops::matmul2d` Kernels
+
+Once I isolated the binary archive cache key by validation mode and re-ran the test suite, every Metal 4 Neural Accelerator (`NAX`) matrix multiply kernel failed pipeline state creation.
+
+To rule out my own quantized kernels, I wrote the smallest textbook MSL 4.0 `matmul2d` shader possible:
+
+```cpp
+#include <metal_stdlib>
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+using namespace metal;
+using namespace mpp::tensor_ops;
+
+kernel void test_mm(
+    device half *A [[buffer(0)]],
+    device half *B [[buffer(1)]],
+    device float *C [[buffer(2)]])
+{
+    auto tA = tensor<device half, dextents<int32_t, 2>, tensor_inline>(A, dextents<int32_t, 2>(64, 64));
+    auto tB = tensor<device half, dextents<int32_t, 2>, tensor_inline>(B, dextents<int32_t, 2>(64, 64));
+    auto tC = tensor<device float, dextents<int32_t, 2>, tensor_inline>(C, dextents<int32_t, 2>(64, 64));
+    auto sA = tA.slice<32, 32>(0, 0);
+    auto sB = tB.slice<32, 32>(0, 0);
+    auto sC = tC.slice<32, 32>(0, 0);
+    constexpr auto desc = matmul2d_descriptor(32, 32, 32);
+    matmul2d<desc, execution_simdgroups<4>> mm;
+    mm.run(sA, sB, sC);
+}
+```
+
+Compile that with `MTLLanguageVersion4_0` and call `newComputePipelineStateWithFunction:error:` twice:
+
+```text
+=== Normal ===
+PSO OK: maxTG=1024
+normal exit=0
+
+=== MTL_SHADER_VALIDATION=1 ===
+Metal GPU Validation Enabled
+PSO err: Error Domain=AGXMetalG18G Code=3 "error: expression could not be resolved to a constant at device compile time
+error: expression could not be resolved to a constant at device compile time
+... (10 identical lines)
+"
+shader_val exit=2
+```
+
+Every tile size, slice extent, and descriptor field in `test_mm` is a compile-time literal (`32`, `64`). The exact same shader compiles to `maxTG=1024` normally and under `MTL_DEBUG_LAYER=1`. Only when `MTL_SHADER_VALIDATION=1` rewrites buffer accesses to inject bounds-checking wrappers does the AGX device compiler lose constant-expression folding inside `mpp::tensor_ops::matmul2d` lowering.
+
+I verified the exact same `Code=3` failure on both Apple M5 Max (`Apple10`) and Apple M6 (`Apple11`) under macOS `27.3.1` (`26C91`).
+
+Toggle through all three runtime modes below to see where each layer holds up and where it breaks:
+
+<ValidatorCrashTrace />
+
+## How to Keep Both Validators Useful in CI
+
+Until Apple fixes `MTLGPUDebugDevice` archive loading and MPP constant folding under GPU instrumentation, two small rules keep CI clean without giving up GPU bounds checking:
+
+1. **Partition `MTLBinaryArchive` cache keys by `MTL_SHADER_VALIDATION`.** Never open a non-validated `.metallib.bin` archive when `MTL_SHADER_VALIDATION=1` is set (or skip on-disk archive loading altogether under shader validation).
+2. **Split NAX and non-NAX validation lanes.** Run `MTL_DEBUG_LAYER=1` across all Metal 4 pipelines including `mpp::tensor_ops::matmul2d`, and run `MTL_SHADER_VALIDATION=1` against every non-NAX compute kernel (plus register-substitute harnesses for the indexing logic around NAX tiles).
