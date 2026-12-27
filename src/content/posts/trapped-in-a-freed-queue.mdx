@@ -1,0 +1,205 @@
+---
+title: "Apple Trapped Me in a Free(d) Queue"
+description: "Why 8 lines of Swift and 14 lines of Objective-C die with SIGTRAP in Metal 4 on macOS 27.3.1: MTL4CommandQueueDescriptor declares feedbackQueue as assign, lets Clang synthesize a 2-instruction setter, and calls dispatch_release in dealloc anyway."
+date: 2026-12-27
+tags: ["metal", "macos", "apple-silicon", "objc", "debugging"]
+draft: false
+---
+
+import FeedbackQueueLifetime from '../../components/diagrams/metal4-bugs/FeedbackQueueLifetime.astro';
+
+While wiring up a native Metal 4 command queue for [DarkFlameMaster](https://github.com/haruno-haru/dark_flame_master) on macOS `27.3.1` (`26C91`, Xcode `27.2`), my process died on teardown with `SIGTRAP` (`exit 133`). Not during a GPU dispatch, not inside a shader, and not even while submitting a command buffer. It crashed exiting `@autoreleasepool` right after creating an `MTL4CommandQueue`.
+
+Even stranger, switching the exact same file from `-fobjc-arc` to `-fno-objc-arc` made the crash disappear.
+
+## The 14-Line Objective-C (and 8-Line Swift) Reproducer
+
+Strip away everything except creating an `MTL4CommandQueue` with a custom serial `feedbackQueue`:
+
+```objc
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+int main(void) {
+    @autoreleasepool {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        dispatch_queue_t q = dispatch_queue_create("test.feedback", DISPATCH_QUEUE_SERIAL);
+        MTL4CommandQueueDescriptor *desc = [[MTL4CommandQueueDescriptor alloc] init];
+        desc.feedbackQueue = q;
+        NSError *err = nil;
+        id<MTL4CommandQueue> cq = [dev newMTL4CommandQueueWithDescriptor:desc error:&err];
+        NSLog(@"created cq=%@ err=%@", cq, err);
+    }
+    NSLog(@"exited autoreleasepool cleanly");
+    return 0;
+}
+```
+
+Compile it twice, once with ARC and once with manual retain-release:
+
+```bash
+clang -fobjc-arc    -framework Foundation -framework Metal repro.m -o repro_arc
+clang -fno-objc-arc -framework Foundation -framework Metal repro.m -o repro_mrc
+./repro_arc; echo "ARC exit=$?"
+./repro_mrc; echo "MRC exit=$?"
+```
+
+```text
+=== ARC ===
+created cq=<AGXG18GFamilyCommandQueue_mtlnext: 0x774a8943c0> err=(null)
+ARC exit=133
+=== MRC ===
+created cq=<AGXG18GFamilyCommandQueue_mtlnext: 0x76b88743c0> err=(null)
+exited autoreleasepool cleanly
+MRC exit=0
+```
+
+This is not an Objective-C interop quirk either. Eight lines of completely idiomatic Swift hit the exact same trap:
+
+```swift
+import Dispatch
+import Metal
+
+func run() {
+    guard let dev = MTLCreateSystemDefaultDevice() else { return }
+    let q = DispatchQueue(label: "test.feedback")
+    let desc = MTL4CommandQueueDescriptor()
+    desc.feedbackQueue = q
+    let cq = try? dev.makeMTL4CommandQueue(descriptor: desc)
+    print("created:", cq != nil)
+}
+run()
+print("exited cleanly")
+```
+
+```text
+created: true
+SWIFT exit=133
+```
+
+Opening the macOS crash report (`~/Library/Logs/DiagnosticReports/repro_arc-*.ips`) points straight at `libdispatch`:
+
+```text
+Exception Type:   EXC_BREAKPOINT (SIGTRAP)
+Termination:      Trace/BPT trap: 5
+ASI:              libdispatch.dylib: API MISUSE: Over-release of an object
+
+  #0 libdispatch.dylib: _os_object_release+76
+  #1 repro_arc:         main+276
+  #2 dyld:              start+6652
+```
+
+Something released `q` before `main` got its turn.
+
+## Checking the Header and the Retain Count
+
+Look at line 86 of Apple's own SDK header (`Metal.framework/Headers/MTL4CommandQueue.h`):
+
+```objc
+/// Assigns a dispatch queue to which Metal submits feedback notification blocks.
+///
+/// When you assign a dispatch queue via this method, Metal requires that the queue parameter you provide is a serial queue.
+///
+/// If you set the value of property to `nil`, the default, Metal allocates an internal dispatch queue to service feedback
+/// notifications.
+@property (nullable, nonatomic, assign) dispatch_queue_t feedbackQueue;
+```
+
+`feedbackQueue` is declared `assign`, not `strong` or `retain`. Under MRC, the first test above leaked `desc` (it never called `[desc release]`), which is the only reason it exited `0`.
+
+Watch what happens when we print `CFGetRetainCount(q)` across `setFeedbackQueue:`, `[desc copy]`, `[copy release]`, and `[desc release]`:
+
+```objc
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+int main(void) {
+    dispatch_queue_t q = dispatch_queue_create("test.feedback", DISPATCH_QUEUE_SERIAL);
+    MTL4CommandQueueDescriptor *desc = [[MTL4CommandQueueDescriptor alloc] init];
+    NSLog(@"initial:        rc=%ld", (long)CFGetRetainCount((__bridge CFTypeRef)q));
+    desc.feedbackQueue = q;
+    NSLog(@"after set:      rc=%ld", (long)CFGetRetainCount((__bridge CFTypeRef)q));
+    MTL4CommandQueueDescriptor *copy = [desc copy];
+    NSLog(@"after copy:     rc=%ld", (long)CFGetRetainCount((__bridge CFTypeRef)q));
+    [copy release];
+    NSLog(@"after copy rel: rc=%ld", (long)CFGetRetainCount((__bridge CFTypeRef)q));
+    [desc release];
+    NSLog(@"after desc rel: rc=%ld", (long)CFGetRetainCount((__bridge CFTypeRef)q));
+    return 0;
+}
+```
+
+```text
+initial:        rc=1
+after set:      rc=1
+after copy:     rc=2
+after copy rel: rc=1
+exit=139
+```
+
+Read those four lines again:
+
+- `desc.feedbackQueue = q` leaves the retain count at **`1`**. The setter does not retain `q`.
+- `[desc copy]` bumps the retain count from **`1` to `2`**. `copyWithZone:` **does** retain `q`.
+- `[copy release]` drops it back from **`2` to `1`**. `dealloc` **does** release `q`.
+- `[desc release]` drops it from **`1` to `0`** and frees `q` behind the caller's back. Touching `q` on the next line immediately faults with `SIGSEGV` (`exit 139`).
+
+Under ARC (and Swift), leaving scope releases `desc` (freeing `q` at `rc: 1 -> 0`) and then releases the caller's strong reference to `q`, which lands directly in `_os_object_release` with `API MISUSE: Over-release of an object` (`SIGTRAP`, `exit 133`).
+
+Step through all three scenarios in the timeline below:
+
+<FeedbackQueueLifetime />
+
+## Confirming It in the ARM64 Machine Code
+
+To be 100% sure there was no hidden magic inside `Metal.framework`, I dumped the live ARM64 instructions of `MTL4CommandQueueDescriptor`'s methods via `class_getInstanceMethod` and `method_getImplementation`.
+
+First, `-[MTL4CommandQueueDescriptor setFeedbackQueue:]` and `feedbackQueue`:
+
+```asm
+-[MTL4CommandQueueDescriptor setFeedbackQueue:]:
+  +00: f9000c02   str  x2, [x0, #0x18]    ; self->_feedbackQueue = queue (zero retain!)
+  +04: d65f03c0   ret
+
+-[MTL4CommandQueueDescriptor feedbackQueue]:
+  +00: f9400c00   ldr  x0, [x0, #0x18]
+  +04: d65f03c0   ret
+```
+
+Two instructions. Clang saw `@property (nullable, nonatomic, assign)` with no hand-written setter and auto-synthesized a plain pointer store into ivar offset `0x18`.
+
+Now compare that against `copyWithZone:` and `dealloc` on the exact same ivar offset `0x18`:
+
+```asm
+-[MTL4CommandQueueDescriptor copyWithZone:]:
+  +3c: f9400ea8   ldr  x8, [x21, #0x18]   ; load self->_feedbackQueue
+  +40: f9000e68   str  x8, [x19, #0x18]   ; copy->_feedbackQueue = x8
+  +4c: f9400ea0   ldr  x0, [x21, #0x18]
+  +50: b4000040   cbz  x0, +0x8
+  +54: 9500a8ae   bl   dispatch_retain    ; retains _feedbackQueue
+
+-[MTL4CommandQueueDescriptor dealloc]:
+  +20: f9400e60   ldr  x0, [x19, #0x18]   ; load self->_feedbackQueue
+  +24: b4000040   cbz  x0, +0x8
+  +28: 9500a8c7   bl   dispatch_release   ; releases _feedbackQueue
+```
+
+You can almost reconstruct the exact commit that created this bug. Historically, when `Metal.framework` was written for MRC with non-ObjC GCD types (`OS_OBJECT_USE_OBJC=0`), Objective-C headers routinely declared `dispatch_queue_t` properties as `assign` and managed their lifetimes manually with `dispatch_retain` and `dispatch_release` in the setter, `copyWithZone:`, and `dealloc`.
+
+Here, the author declared `feedbackQueue` as `assign`, wrote the manual `dispatch_retain` in `copyWithZone:` and `dispatch_release` in `dealloc`, and simply forgot to write the custom `setFeedbackQueue:`. Clang happily synthesized `str x2, [x0, #0x18]; ret`, and every ARC and Swift caller that sets a non-nil `feedbackQueue` now traps on exit.
+
+I verified the exact same `SIGTRAP` (`exit 133`) on both Apple M5 Max (`Apple10`) and Apple M6 (`Apple11`) running macOS `27.3.1` (`26C91`).
+
+## The Workaround
+
+Until Apple either changes `feedbackQueue` to `retain`/`strong` or adds a custom retaining `setFeedbackQueue:`, do not assign a custom queue to `MTL4CommandQueueDescriptor.feedbackQueue`.
+
+If you do not need custom feedback delivery, use the convenience constructor directly:
+
+```objc
+id<MTL4CommandQueue> cq = [dev newMTL4CommandQueue];
+```
+
+Or leave `desc.feedbackQueue = nil` (the default), so `_feedbackQueue` stays `nil`, the `cbz x0, +0x8` in `dealloc` skips `dispatch_release`, and Metal allocates and owns its own internal serial feedback queue.
+
+If you strictly must pass a custom `dispatch_queue_t` on macOS `27.3.1` under MRC, balancing the descriptor's missing retain with an extra `dispatch_retain(q)` before assignment stops the UAF, though you would then leak `q` on the first macOS point release where Apple fixes the setter. Leaving `feedbackQueue = nil` is the only workaround that stays safe across OS updates.
