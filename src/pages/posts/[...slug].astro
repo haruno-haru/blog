@@ -1,6 +1,7 @@
 ---
 import { getCollection, render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import TableWrap from '../../components/TableWrap.astro';
 import { estimateReadingTime, formatHumanDate, formatIsoDate } from '../../utils/posts';
 
 export async function getStaticPaths() {
@@ -50,7 +51,7 @@ const readingTime = estimateReadingTime(post.body);
     </header>
 
     <div class="article-body">
-      <Content />
+      <Content components={{ table: TableWrap }} />
     </div>
 
     <footer class="article-footer">
@@ -100,6 +101,14 @@ const readingTime = estimateReadingTime(post.body);
         pre.parentNode.insertBefore(wrap, pre);
         wrap.appendChild(header);
         wrap.appendChild(pre);
+      });
+
+      var tables = document.querySelectorAll('.article-body > table');
+      tables.forEach(function (table) {
+        var wrap = document.createElement('div');
+        wrap.className = 'table-wrap';
+        table.parentNode.insertBefore(wrap, table);
+        wrap.appendChild(table);
       });
     })();
   </script>

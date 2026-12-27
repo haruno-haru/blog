@@ -31,11 +31,11 @@ The signal was `SIGSEGV` with `si_code = 2` (`SEGV_ACCERR`, permission error on 
 
 Look at instruction `cc9c`. In one unprobed subtraction, Mojo drops the stack pointer by `512 KiB` (`524,496` bytes total once `cc84` and `cca0` are included). Now compare that against the actual pthread stack sizes Erlang/OTP 28.5.0.10 allocates on Linux `aarch64`, measured via `pthread_getattr_np`:
 
-| BEAM Scheduler Thread | Flag Default | Stack Size | Guard Region |
+| BEAM Scheduler Thread | Flag | Stack Size | Guard Region |
 | --- | --- | --- | --- |
-| Linux `aarch64` normal scheduler | `+sss 128` | `1,032 KiB` (`1,056,768 B`) | `4 KiB` guard + `64 KiB` gap |
-| Linux `aarch64` Dirty CPU / Dirty IO | `+sssdcpu 40` | **`328 KiB` (`335,872 B`)** | `4 KiB` guard (`64 KiB` inter-stack gap) |
-| macOS `arm64` Dirty CPU | `+sssdcpu 40` | `364 KiB` (`372,736 B`) | OS guard page |
+| Linux `aarch64` normal | `+sss 128` | 1,032 KiB (1,056,768 B) | 4 KiB guard + 64 KiB gap |
+| Linux `aarch64` Dirty CPU / IO | `+sssdcpu 40` | **328 KiB (335,872 B)** | 4 KiB guard + 64 KiB gap |
+| macOS `arm64` Dirty CPU | `+sssdcpu 40` | 364 KiB (372,736 B) | OS guard page |
 
 A `512.2 KiB` stack frame was executing on a `328 KiB` Dirty CPU scheduler stack.
 
@@ -126,3 +126,7 @@ I deliberately left `.github/workflows/ci.yml` on Erlang/OTP's default `328 KiB`
 - **Precompile binary compatibility:** Verified on Ubuntu 20.04 Focal with `GLIBC_2.17` symbol ceiling only and `0x10000` (`64 KiB`) ELF `PT_LOAD` alignment for both 4 KiB and 16 KiB ARM64 Linux kernels.
 
 Whenever you embed native numeric code inside the BEAM, Erlang's compact `328 KiB` Dirty CPU scheduler stack is a sharp edge. Guard pages only protect you from overflows smaller than the guard itself. Once a compiler prologue subtracts half a megabyte in one instruction, the guard page stops being a wall and becomes a hurdle.
+
+---
+
+I also filed this upstream with a minimal reproducer in [modular/modular#8135](https://github.com/modular/modular/issues/8135).
